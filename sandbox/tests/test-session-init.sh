@@ -191,12 +191,14 @@ fi
 for day in 01 02 03 04 05 06; do
     printf '2020-01-%s\n' "$day" >> "$scratch/.session-days"
 done
-mkdir -p "$scratch/old-dir" "$scratch/plans/old-plan"
+mkdir -p "$scratch/old-dir" "$scratch/plans/old-plan" "$scratch/todo"
 : > "$scratch/old-dir/note"
 : > "$scratch/plans/old-plan/phase.md"
+: > "$scratch/todo.md"
+: > "$scratch/todo/old-list"
 : > "$scratch/recent"
 touch -d '2019-12-01' "$scratch/ancient" "$scratch/old-dir/note" "$scratch/.gitignore" \
-    "$scratch/plans/old-plan/phase.md"
+    "$scratch/plans/old-plan/phase.md" "$scratch/todo.md" "$scratch/todo/old-list"
 touch -d '2020-01-05' "$scratch/recent"
 check 'the image outside a session leaves the scratchpad alone' 0 '' 07-scratchpad -e SANDBOX_SESSION=
 check 'cleanup off keeps old entries' 0 '' 07-scratchpad -e SANDBOX_SCRATCHPAD_DAYS=off
@@ -209,8 +211,9 @@ sed -i '$d' "$scratch/.session-days"
 check 'the scratchpad is cleaned silently' 0 '' 07-scratchpad
 if [ ! -e "$scratch/ancient" ] && [ ! -e "$scratch/old-dir" ] && [ -e "$scratch/recent" ] &&
     [ -e "$scratch/.gitignore" ] && [ -e "$scratch/plans/old-plan/phase.md" ] &&
+    [ -e "$scratch/todo.md" ] && [ -e "$scratch/todo/old-list" ] &&
     [ "$(wc -l < "$scratch/.session-days")" -eq 7 ]; then
-    pass 'entries untouched for 7 session days go; newer entries, plans and bookkeeping stay'
+    pass 'entries untouched for 7 session days go; newer entries, plans, to-do lists and bookkeeping stay'
 else
     fail "unexpected scratchpad contents: $(cd "$scratch" && find . | sort | tr '\n' ' ')"
 fi

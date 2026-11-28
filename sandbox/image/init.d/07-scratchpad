@@ -5,8 +5,10 @@
 # entries untouched for the project's last SANDBOX_SCRATCHPAD_DAYS session
 # days (default 7; "off" keeps everything). Age counts only days on which a
 # session started, recorded in .session-days, so time away from the project
-# does not age its notes. Plans in plans/ never age out: only the exit
-# tidy-up removes them, once their work is merged. Only sessions do this.
+# does not age its notes. Plans in plans/ and to-do lists (todo*, such as
+# todo.md or todo/) never age out: only the exit tidy-up removes them, plans
+# once their work is merged and to-do items once completed. Only sessions do
+# this.
 set -eu
 
 [ "${SANDBOX_SESSION:-}" = 1 ] || exit 0
@@ -50,8 +52,10 @@ tail -n "$keep" "$log" > "$log.new" && mv "$log.new" "$log"
 [ "$(wc -l < "$log")" -ge "$days" ] || exit 0
 cutoff=$(head -n 1 "$log")
 # find does not follow links, so only entries inside the folder are removed.
-# -delete implies -depth, which disables -prune, so plans/ is excluded by path.
+# -delete implies -depth, which disables -prune, so plans and to-do lists are
+# excluded by path.
 find "$scratch" -mindepth 1 ! -type d ! -path "$scratch/.gitignore" ! -path "$scratch/.session-days" \
-    ! -path "$scratch/plans/*" ! -newermt "$cutoff" -delete 2>/dev/null || :
+    ! -path "$scratch/plans/*" ! -path "$scratch/todo*" ! -newermt "$cutoff" -delete 2>/dev/null || :
 find "$scratch" -mindepth 1 -type d -empty ! -path "$scratch/plans" ! -path "$scratch/plans/*" \
+    ! -path "$scratch/todo*" \
     -delete 2>/dev/null || :
