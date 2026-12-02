@@ -412,7 +412,7 @@ credentials. `SANDBOX_AGENT` names the agent the session starts;
 `GH_CONFIG_DIR` is that agent's state volume's `gh` folder.
 `XDG_CONFIG_HOME` defaults to one folder both agents share, `~/.claude/xdg`
 in Claude's state volume, so plugin settings, Ponytail Band ledgers and tool
-config (`go env`, Composer, Git, pip, Ruff) persist with a read-only home and
+config (`go env`, Git, pip, Ruff) persist with a read-only home and
 are the same whichever agent runs, including a Codex build that Claude
 started. An explicit `XDG_CONFIG_HOME` is preserved. The home is `/home/agent`;
 `/home/claude` and `/home/codex`, the homes of the former per-agent images,
@@ -826,8 +826,7 @@ user's own plugins from `bryanwieg/ai-coding-plugins`.
 ## Tools in the image
 
 The agent image has Node.js, Python 3 with `pytest`, `pytest-timeout`, `pytest-xdist`, `pycodestyle`, Ruff, PyYAML,
-Scapy and python-on-whales, the PHP CLI with the extensions OPNsense uses, Composer, PHPUnit and
-PHP_CodeSniffer, Go with GCC for cgo, the gopls and Pyright language servers, PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI, `jq`, ShellCheck, BSD make (`bmake`, no GNU make), `xmllint`, netcat, the OpenSSH client, and the Docker CLI with its `compose`
+Scapy and python-on-whales, Go with GCC for cgo, the gopls and Pyright language servers, PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI, `jq`, ShellCheck, netcat, the OpenSSH client, and the Docker CLI with its `compose`
 and `buildx` plugins.
 The container supports source editing and lint, style and test tooling, not a
 FreeBSD package build.

@@ -164,8 +164,6 @@ RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.
         > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        bmake \
-        composer \
         gcc \
         git \
         git-lfs \
@@ -173,27 +171,14 @@ RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.
         jq \
         libc6-dev \
         libnss-wrapper \
-        libxml2-utils \
         netcat-openbsd \
         openssh-client \
-        php-cli \
-        php-codesniffer \
-        php-curl \
-        php-intl \
-        php-ldap \
-        php-mbstring \
-        php-sqlite3 \
-        php-xml \
-        php-zip \
-        phpunit \
         procps \
         shellcheck \
         tini \
         unzip \
         zip \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -sf /usr/bin/php /usr/local/bin/php \
-    && ln -sf /usr/bin/phpcs /usr/local/bin/phpcs
+    && rm -rf /var/lib/apt/lists/*
 
 RUN ln -s "$(find /usr/lib -name libnss_wrapper.so -print -quit)" /usr/local/lib/libnss_wrapper.so
 
