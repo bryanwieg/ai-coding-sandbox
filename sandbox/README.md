@@ -825,7 +825,7 @@ user's own plugins from `bryanwieg/ai-coding-plugins`.
 
 ## Tools in the image
 
-The agent image has Node.js, Python 3 with `pytest`, `pytest-timeout`, `pycodestyle`, Ruff, PyYAML,
+The agent image has Node.js, Python 3 with `pytest`, `pytest-timeout`, `pytest-xdist`, `pycodestyle`, Ruff, PyYAML,
 Scapy and python-on-whales, the PHP CLI with the extensions OPNsense uses, Composer, PHPUnit and
 PHP_CodeSniffer, Go with GCC for cgo, the gopls and Pyright language servers, PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI, `jq`, ShellCheck, BSD make (`bmake`, no GNU make), `xmllint`, netcat, the OpenSSH client, and the Docker CLI with its `compose`
 and `buildx` plugins.

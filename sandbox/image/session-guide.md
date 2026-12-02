@@ -177,8 +177,8 @@ project.
 
 ## Tools
 
-- Languages: Node.js, Python 3 (with pytest, pytest-timeout, pycodestyle,
-  Ruff, PyYAML, scapy and python-on-whales), the PHP CLI (with Composer,
+- Languages: Node.js, Python 3 (with pytest, pytest-timeout, pytest-xdist,
+  pycodestyle, Ruff, PyYAML, scapy and python-on-whales), the PHP CLI (with Composer,
   PHPUnit and PHP_CodeSniffer), Go, and GCC for cgo. `GOPATH`, Go's caches
   and `GOTMPDIR` persist in `/cache/go`; `go install`ed binaries come last on
   `PATH`.
