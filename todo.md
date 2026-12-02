@@ -25,8 +25,6 @@ resolved.
   - A session with SSH can also run `ssh-add -D`, lock the agent, or add
     its own keys. That is a nuisance rather than a key leak, and
     `sandbox-unlock` restores the keys.
-  - On OPNsense, use a dedicated non-root user and restrict its key with
-    `from="<sandbox egress IP>"`.
   - `audit-sandbox` does not run an SSH-enabled session; the ssh-agent test
     (`tests/test-session-ssh-agent.sh`) covers the sidecar on its own.
 

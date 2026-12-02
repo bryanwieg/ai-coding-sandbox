@@ -164,42 +164,29 @@ RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.
         > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        bmake \
-        composer \
         gcc \
         git \
         git-lfs \
         gh \
         jq \
         libc6-dev \
+        libicu72 \
         libnss-wrapper \
-        libxml2-utils \
         netcat-openbsd \
         openssh-client \
-        php-cli \
-        php-codesniffer \
-        php-curl \
-        php-intl \
-        php-ldap \
-        php-mbstring \
-        php-sqlite3 \
-        php-xml \
-        php-zip \
-        phpunit \
         procps \
         shellcheck \
         tini \
         unzip \
         zip \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -sf /usr/bin/php /usr/local/bin/php \
-    && ln -sf /usr/bin/phpcs /usr/local/bin/phpcs
+    && rm -rf /var/lib/apt/lists/*
 
 RUN ln -s "$(find /usr/lib -name libnss_wrapper.so -print -quit)" /usr/local/lib/libnss_wrapper.so
 
 COPY --from=python-runtime /usr/local /usr/local
 COPY --from=docker-upstream /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-upstream /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
+# PowerShell aborts at start without ICU, so libicu72 is installed above.
 COPY --from=powershell-upstream /usr/share/powershell /usr/share/powershell
 COPY --from=powershell-upstream /usr/share/dotnet/dotnet /usr/share/dotnet/dotnet
 COPY --from=powershell-upstream /usr/share/dotnet/host /usr/share/dotnet/host

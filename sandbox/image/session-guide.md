@@ -177,16 +177,16 @@ project.
 
 ## Tools
 
-- Languages: Node.js, Python 3 (with pytest, pytest-timeout, pycodestyle,
-  Ruff, PyYAML, scapy and python-on-whales), the PHP CLI (with Composer,
-  PHPUnit and PHP_CodeSniffer), Go, and GCC for cgo. `GOPATH`, Go's caches
+- Languages: Node.js, Python 3 (with pytest, pytest-timeout, pytest-xdist,
+  pycodestyle, Ruff, PyYAML, scapy and python-on-whales), Go, and GCC for
+  cgo. `GOPATH`, Go's caches
   and `GOTMPDIR` persist in `/cache/go`; `go install`ed binaries come last on
   `PATH`.
 - Language servers: gopls for Go (its cache is in `/cache/gopls`) and Pyright
   for Python (`pyright`, `pyright-langserver`).
 - Also installed: PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI
-  (`gh`), jq, ShellCheck, bmake (there is no GNU make), xmllint, netcat, the
-  OpenSSH client, zip and unzip.
+  (`gh`), jq, ShellCheck, netcat, the OpenSSH client, zip and unzip. There
+  is no make.
 - The Docker CLI with the compose and buildx plugins, for the session daemon.
 - The user may attach VS Code to the session. `~/.vscode-server` and
   `~/.vscode-remote-containers` link to `/cache/vscode`, where VS Code keeps
