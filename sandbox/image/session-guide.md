@@ -23,8 +23,8 @@ A session is a set of Compose services, all from the sandbox's images:
   `CODEX_BUILD_SANDBOX`; do not pass `--sandbox read-only` or
   `workspace-write`, under which every command fails. For the same
   reason the image sets `CLAUDE_BUILD_PERMISSIONS=bypassPermissions`, so
-  a headless Claude builder (`claude -p` through phased-delivery's
-  `claude-build.sh`) can edit and run tests without approval prompts.
+  a headless Claude builder (`claude -p` run by phased-delivery's
+  driver) can edit and run tests without approval prompts.
 - **`lifecycle`**: the broker that tracks the project's active sessions and
   stops the group after the last session ends.
 - **`egress-proxy`**: the only service with an Internet uplink. Every request
