@@ -172,6 +172,7 @@ RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.
         libc6-dev \
         libicu72 \
         libnss-wrapper \
+        libsqlite3-0 \
         netcat-openbsd \
         openssh-client \
         procps \
@@ -187,6 +188,7 @@ COPY --from=python-runtime /usr/local /usr/local
 COPY --from=docker-upstream /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-upstream /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 # PowerShell aborts at start without ICU, so libicu72 is installed above.
+# Python's sqlite3 module (coverage needs it) loads libsqlite3-0, installed above.
 COPY --from=powershell-upstream /usr/share/powershell /usr/share/powershell
 COPY --from=powershell-upstream /usr/share/dotnet/dotnet /usr/share/dotnet/dotnet
 COPY --from=powershell-upstream /usr/share/dotnet/host /usr/share/dotnet/host

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The default shell is bash, zsh is not installed, and interactive history
 # lands in /tmp with the session's read-only home, including for the runtime
-# UID supplied by the entrypoint.
+# UID supplied by the entrypoint; Python's sqlite3 module loads.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -33,6 +33,8 @@ test "$HISTFILE" = /tmp/.bash_history
 bash -c 'set -o history; history -s probe; history -w' </dev/null
 grep -qx probe /tmp/.bash_history
 echo 'ok   interactive bash keeps its history in /tmp'
+python3 -c 'import sqlite3'
+echo "ok   Python's sqlite3 module loads"
 EOF
     done
 done
