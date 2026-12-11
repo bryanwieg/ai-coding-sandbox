@@ -2,7 +2,7 @@ FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c
 
 # Microsoft now ships PowerShell in its SDK image. Dependabot tracks this
 # source; only PowerShell and its .NET runtime reach the agent images.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404-noble-amd64@sha256:ff4cfb62e462e1799984ddf29592e9ace7594fe66e1608367d358827653a5c54 AS powershell-upstream
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:87de5cc6cb291ce3cea5db0565351abee0eb95fdb3ab0c436467ddef9ba652e3 AS powershell-upstream
 
 # Dependabot tracks this source by its full version tag and digest; only the
 # Go distribution under /usr/local/go reaches the agent images.
@@ -61,7 +61,7 @@ RUN cd /opt/codex \
 
 # Supplies the Docker CLI and its compose and buildx plugins to the agent
 # images, and the rootless daemon of sessions that allow Docker.
-FROM docker:29.10.1-dind-rootless@sha256:5e9c9ba41ba85de700f2b27e8fca05e85c05c68a5412ac7fd790b07fe039262f AS docker-upstream
+FROM docker:29.10.1-dind-rootless@sha256:d12e914c6dbd549c4aa73d88ea64636cedce7e5b1320d89021f73a1a10774745 AS docker-upstream
 
 # Rootless session daemon. Any runtime UID from 500 to 65533 gets a fixed,
 # root-owned identity whose group equals the UID, so no per-user build and no
@@ -93,7 +93,7 @@ USER 1000
 
 # Published port forwarder. It only relays the ports in SANDBOX_PUBLISH_PORTS
 # from the host to the session daemon, and ends with the session group.
-FROM alpine/socat:1.8.1.3@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe AS session-forwarder
+FROM alpine/socat:1.8.1.3@sha256:0e7fa20211dba39c1759e602901c4b0121a17ab626cdce7f2c001ad73a5f6771 AS session-forwarder
 USER 65534:65534
 COPY --chmod=0755 image/sandbox-forward /usr/local/bin/sandbox-forward
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
@@ -107,7 +107,7 @@ USER 13:13
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "serve"]
 
 # Offline project initializer, independent of both agent images.
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS session-init
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS session-init
 COPY --chmod=0755 image/sandbox-init-config /usr/local/bin/sandbox-init-config
 USER 65534:65534
 CMD ["/usr/local/bin/sandbox-init-config"]
@@ -117,7 +117,7 @@ CMD ["/usr/local/bin/sandbox-init-config"]
 # world-writable so that the runtime UID, unknown at build time, can create
 # the socket in a fresh volume; the socket is 0600.
 # ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS session-ssh-agent
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS session-ssh-agent
 RUN apk add --no-cache openssh-client \
     && install -d -m 1777 /run/ssh-agent \
     && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
@@ -324,5 +324,5 @@ USER agent
 
 # Every caller names its target. Kept as the final stage so that an
 # untargeted build fails instead of silently producing an agent image.
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS no-target
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS no-target
 RUN echo 'Name an image with --target, such as agent.' >&2; exit 1
