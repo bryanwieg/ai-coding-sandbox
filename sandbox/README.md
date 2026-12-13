@@ -411,7 +411,7 @@ a build stage to `codex exec`). Each session can therefore read both agents'
 credentials. `SANDBOX_AGENT` names the agent the session starts;
 `GH_CONFIG_DIR` is that agent's state volume's `gh` folder.
 `XDG_CONFIG_HOME` defaults to one folder both agents share, `~/.claude/xdg`
-in Claude's state volume, so plugin settings, Ponytail Band ledgers and tool
+in Claude's state volume, so plugin settings and tool
 config (`go env`, Git, pip, Ruff) persist with a read-only home and
 are the same whichever agent runs, including a Codex build that Claude
 started. An explicit `XDG_CONFIG_HOME` is preserved. The home is `/home/agent`;
@@ -792,10 +792,9 @@ the project's own `.claude/settings.json`.
 
 When `settings.json` has no `statusLine`, `20-settings` also sets one that
 saves Claude's plan usage to `claude-usage.json` in the config folder (read by
-phased-delivery's `claude-usage.py`) and shows Ponytail's status line when
-Ponytail is installed. It replaces only the earlier hand-set capture command,
-which ran Ponytail's script unconditionally. Any other status line is kept and
-then captures no usage.
+phased-delivery's `claude-usage.py`). It replaces only the earlier capture
+commands, which also ran Ponytail's status line. Any other status line is kept
+and then captures no usage.
 
 ## Bundled plugins
 
@@ -818,9 +817,9 @@ to `api.github.com` (`sandbox-check-github`) and highlights a missing or
 rejected token, or one it could not check, without stopping the launch.
 Claude's `gopls-lsp` and `pyright-lsp` plugins give it LSP code intelligence
 for Go and Python through the image's gopls and Pyright language servers.
-Both agents include Ponytail from its own
-marketplace, `DietrichGebert/ponytail`, with its lifecycle hooks, and the
-user's own plugins from `bryanwieg/ai-coding-plugins`.
+Both agents include the user's own plugins from
+`bryanwieg/ai-coding-plugins`. A plugin removed from a manifest stays installed
+in the state volume until it is uninstalled there.
 `check-sandbox` rejects malformed entries.
 
 ## Tools in the image

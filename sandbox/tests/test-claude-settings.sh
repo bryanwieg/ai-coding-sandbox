@@ -1,9 +1,8 @@
 #!/bin/sh
 # Host test for Claude's settings startup hook: it accepts bypass mode, sets the
-# usage-capturing status line when there is none or the earlier hand-set one,
-# keeps any other status line and setting, and changes nothing on a rerun. The
-# status line it writes saves usage JSON atomically and shows ponytail's status
-# line from the config folder or ponytail's marketplace clone, when present.
+# usage-capturing status line when there is none or an earlier capture, keeps
+# any other status line and setting, and changes nothing on a rerun. The status
+# line it writes saves usage JSON atomically and prints nothing.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -15,9 +14,13 @@ trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
 pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1" >&2; failures=$((failures + 1)); }
 
-# The earlier hand-set status line, kept here independently of the hook.
+# The earlier status lines, kept here independently of the hook.
 hand_set=$(cat <<'EOF'
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; bash "$d/ponytail-statusline.sh" < "$t"; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
+EOF
+)
+shipped=$(cat <<'EOF'
+d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; p="$d/ponytail-statusline.sh"; [ -f "$p" ] || p="$d/plugins/marketplaces/ponytail/hooks/ponytail-statusline.sh"; if [ -f "$p" ]; then bash "$p" < "$t"; fi; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
 EOF
 )
 
@@ -54,14 +57,19 @@ else
     fail 'other settings were lost'
 fi
 
-mkdir -p "$test_dir/hand-set"
-jq -n --arg c "$hand_set" '{statusLine: {type: "command", command: $c}}' > "$test_dir/hand-set/settings.json"
-run hand-set >/dev/null
-if [ "$(jq -r '.statusLine.command' "$test_dir/hand-set/settings.json")" = "$capture" ]; then
-    pass 'the earlier hand-set status line is replaced'
-else
-    fail 'the earlier hand-set status line was not replaced'
-fi
+# replaced NAME COMMAND: an earlier capture COMMAND gives way to the current one.
+replaced() {
+    mkdir -p "$test_dir/$1"
+    jq -n --arg c "$2" '{statusLine: {type: "command", command: $c}}' > "$test_dir/$1/settings.json"
+    run "$1" >/dev/null
+    if [ "$(jq -r '.statusLine.command' "$test_dir/$1/settings.json")" = "$capture" ]; then
+        pass "the earlier $1 status line is replaced"
+    else
+        fail "the earlier $1 status line was not replaced"
+    fi
+}
+replaced hand-set "$hand_set"
+replaced shipped "$shipped"
 
 mkdir -p "$test_dir/own"
 printf '{"statusLine": {"type": "command", "command": "echo mine", "padding": 1}}\n' > "$test_dir/own/settings.json"
@@ -92,7 +100,7 @@ code=0
 output=$(status none "$with_limits") || code=$?
 leftover=$(find "$test_dir/none" -name 'claude-usage.json.*')
 if [ "$code" -eq 0 ] && [ -z "$output" ] && [ "$(cat "$test_dir/none/claude-usage.json")" = "$with_limits" ] && [ -z "$leftover" ]; then
-    pass 'the status line saves usage with rate limits, prints nothing without ponytail, leaves no temporary file'
+    pass 'the status line saves usage with rate limits, prints nothing, leaves no temporary file'
 else
     fail "the status line did not save usage cleanly: $code $output $leftover"
 fi
@@ -103,23 +111,6 @@ if [ "$(cat "$test_dir/none/claude-usage.json")" = "$with_limits" ] && [ -z "$le
     pass 'input without rate limits leaves the saved usage unchanged'
 else
     fail 'input without rate limits changed the saved usage or left a temporary file'
-fi
-
-mkdir -p "$test_dir/copy"
-printf 'echo pt\n' > "$test_dir/copy/ponytail-statusline.sh"
-if [ "$(status copy "$with_limits")" = pt ]; then
-    pass "the status line shows ponytail's copy in the config folder"
-else
-    fail "the status line did not show ponytail's copy in the config folder"
-fi
-
-marketplace=$test_dir/clone/plugins/marketplaces/ponytail/hooks
-mkdir -p "$marketplace"
-printf 'echo clone\n' > "$marketplace/ponytail-statusline.sh"
-if [ "$(status clone "$with_limits")" = clone ]; then
-    pass "the status line falls back to ponytail's marketplace clone"
-else
-    fail "the status line did not fall back to ponytail's marketplace clone"
 fi
 
 [ "$failures" -eq 0 ] || exit 1

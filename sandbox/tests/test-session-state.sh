@@ -283,7 +283,7 @@ status=0
 entrypoint "$image" sh -c 'exit 7' || status=$?
 if [ "$status" = 7 ]; then pass "the session returns the command's exit status"; else fail "command exit: $status"; fi
 
-# Plugins such as Ponytail write below XDG_CONFIG_HOME even when HOME is
+# Plugins write below XDG_CONFIG_HOME even when HOME is
 # read-only. Both agents share Claude's state folder for it. Exercise both
 # agents and command overrides through the entrypoint.
 for agent in claude codex; do
@@ -295,9 +295,9 @@ for agent in claude codex; do
         -e CLAUDE_CONFIG_DIR=/state/claude -e CODEX_HOME=/state/codex \
         "$image" sh -ceu '
             test "$XDG_CONFIG_HOME" = /state/claude/xdg
-            mkdir -p "$XDG_CONFIG_HOME/ponytail/band"
-            printf "key,name\ntest,task\n" > "$XDG_CONFIG_HOME/ponytail/band/test.csv"
-            test -s "$XDG_CONFIG_HOME/ponytail/band/test.csv"
+            mkdir -p "$XDG_CONFIG_HOME/plugin"
+            printf "key,name\ntest,task\n" > "$XDG_CONFIG_HOME/plugin/test.csv"
+            test -s "$XDG_CONFIG_HOME/plugin/test.csv"
             ! touch "$HOME/xdg-test" 2>/dev/null
         '; then
         pass "$agent plugins can write their ledger with a read-only home"
