@@ -218,9 +218,9 @@ render_session -f "$session_file" | jq -e '
 
 "$root_dir/image/sandbox-policy" check base "$root_dir/squid/base-policy.yaml"
 
-# Plugin manifests hold only selectors and GitHub marketplaces.
+# Plugin manifests hold only selectors, GitHub marketplaces and removals.
 selector='[A-Za-z0-9._-]+@[A-Za-z0-9._-]+'
-if grep -EHnv "^($selector|marketplace [A-Za-z0-9._-]+/[A-Za-z0-9._-]+|#.*|)\$" \
+if grep -EHnv "^((remove )?$selector|marketplace [A-Za-z0-9._-]+/[A-Za-z0-9._-]+|remove marketplace [A-Za-z0-9._-]+|#.*|)\$" \
     "$root_dir/codex/plugins.txt" "$root_dir/claude/plugins.txt" >&2; then
     echo 'Invalid plugin manifest entry.' >&2
     exit 1

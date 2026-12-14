@@ -1,8 +1,13 @@
 # Codex plugins, synchronized on the next signed-in sandbox launch after a change.
 #   marketplace <owner>/<repository>   add a GitHub-hosted marketplace
 #   <plugin>@<marketplace>             install a plugin from it
+#   remove <plugin>@<marketplace>      uninstall a plugin, if installed
+#   remove marketplace <name>          remove a marketplace, if added
 github@openai-curated-remote
 codex-security@openai-curated-remote
 mattpocock-skills@openai-curated-remote
 marketplace bryanwieg/ai-coding-plugins
 phased-delivery@ai-coding-plugins
+# No longer shipped; removed from state volumes that still have it.
+remove ponytail@ponytail
+remove marketplace ponytail

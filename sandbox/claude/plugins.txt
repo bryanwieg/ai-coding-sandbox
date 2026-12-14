@@ -1,6 +1,8 @@
 # Claude Code plugins, synchronized on the next sandbox launch after a change.
 #   marketplace <owner>/<repository>   add a GitHub-hosted marketplace
 #   <plugin>@<marketplace>             install a plugin from it
+#   remove <plugin>@<marketplace>      uninstall a plugin, if installed
+#   remove marketplace <name>          remove a marketplace, if added
 # Plugins that need the npm registry cannot install, because it is blocked.
 marketplace anthropics/claude-plugins-official
 github@claude-plugins-official
@@ -12,3 +14,6 @@ pr-review-toolkit@claude-plugins-official
 commit-commands@claude-plugins-official
 marketplace bryanwieg/ai-coding-plugins
 phased-delivery@ai-coding-plugins
+# No longer shipped; removed from state volumes that still have it.
+remove ponytail@ponytail
+remove marketplace ponytail

@@ -818,8 +818,10 @@ rejected token, or one it could not check, without stopping the launch.
 Claude's `gopls-lsp` and `pyright-lsp` plugins give it LSP code intelligence
 for Go and Python through the image's gopls and Pyright language servers.
 Both agents include the user's own plugins from
-`bryanwieg/ai-coding-plugins`. A plugin removed from a manifest stays installed
-in the state volume until it is uninstalled there.
+`bryanwieg/ai-coding-plugins`. A plugin dropped from a manifest stays installed
+in the state volume; a `remove <plugin>@<marketplace>` or
+`remove marketplace <name>` entry uninstalls it there, as the manifests do for
+Ponytail, which earlier images shipped.
 `check-sandbox` rejects malformed entries.
 
 ## Tools in the image

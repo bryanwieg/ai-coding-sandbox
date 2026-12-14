@@ -1,7 +1,7 @@
 #!/bin/sh
 # Host test for the plugin synchronization startup hooks of both agents, with
-# a stubbed agent CLI: marketplaces are added and plugins installed in manifest
-# order, the checksum is recorded only after every entry succeeds, an unchanged
+# a stubbed agent CLI: removals run without failing the sync when the plugin
+# is absent, marketplaces are added and plugins installed in manifest order, the checksum is recorded only after every entry succeeds, an unchanged
 # manifest updates Claude's plugins and does no Codex work, and Codex waits
 # until it is signed in.
 set -eu
@@ -22,17 +22,20 @@ mkdir -p "$test_dir/stubs"
 cat > "$manifest" <<'EOF'
 # comment
 
+remove old@gone
+remove marketplace gone
 marketplace owner/market
 one@market
 two@market
 EOF
 
-# The stub records each call and fails any call naming "two" when told to.
+# The stub records each call, fails any call naming "two" when told to, and
+# fails the removals, as for an absent plugin.
 for agent in claude codex; do
     cat > "$test_dir/stubs/$agent" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> '$calls'
-case "\$*" in *two*) [ -z "\${FAIL_TWO:-}" ] ;; esac
+case "\$*" in *two*) [ -z "\${FAIL_TWO:-}" ] ;; *gone*) exit 1 ;; esac
 EOF
     chmod 0755 "$test_dir/stubs/$agent"
 done
@@ -53,10 +56,14 @@ for agent in claude codex; do
     state=$test_dir/state-$agent
     mkdir -p "$state"
     case "$agent" in
-        claude) expected='plugin marketplace add owner/market
+        claude) expected='plugin uninstall old@gone
+plugin marketplace remove gone
+plugin marketplace add owner/market
 plugin install one@market
 plugin install two@market' ;;
-        codex) expected='plugin marketplace add owner/market
+        codex) expected='plugin remove old@gone
+plugin marketplace remove gone
+plugin marketplace add owner/market
 plugin add one@market
 plugin add two@market' ;;
     esac
