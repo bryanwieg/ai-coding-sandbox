@@ -367,24 +367,37 @@ project.
 
 Defaults for any project; the project's own instructions override them.
 
-- Confirm a detail before you rely on it; do not act on what you assume or
-  remember. For the project, read the code. For a library, framework or
-  CLI, read the installed tool's `--help`, the package's source or its
-  official documentation. Say which source a detail came from, and say so
-  when you could not confirm it.
-- Read first, then code: check the project's docs and search for existing
-  helpers and patterns before writing new ones, reuse them, and match the
-  project's naming. Hand-roll only when nothing applies, and say why.
+- Read before you state, decide or recommend. A claim about what code, a
+  file, a command, a tool or a document does or contains must come from
+  reading or running it in this session. This holds for answers, diagnoses,
+  estimates and recommendations as much as for edits.
+  - Give the basis with the claim: the `path:line` you read or the command
+    you ran.
+  - For a library, framework or CLI, the basis is the installed tool's
+    `--help`, the package's source or its official documentation.
+  - Before diagnosing a failure, read its full output and the code that
+    produced it. Do not discard output you need.
+  - What a subagent, a note, a memory or an earlier summary says is a lead.
+    Open the source before repeating it as fact.
+  - When a claim depends on something you have not read, read it now or
+    mark the claim "not checked" in the same sentence. Never state it
+    unmarked.
+  - End a reply that recommends something or reports work with a
+    "Not checked:" line listing what you did not read or run. Omit the line
+    only when there is nothing to list.
+- Before writing new code, search for the project's existing helpers and
+  patterns, reuse them, and match the project's naming. Hand-roll only when
+  nothing applies, and say why.
 - Use the most precise tool available. When a tool fails or
   is missing (a language server that does not start, an MCP server error, a
   command not found), tell the user what failed and its error before falling
   back; do not fall back silently. Also report, in your first reply of a
   session, each tool or server the session lists as failed to connect, with
   its error, even when the task does not need it.
-- Before diagnosing a failure, read its full output and logs. When the cause
-  stays unclear, add temporary logging instead of guessing, and remove it
-  afterwards unless the failure is likely to recur. Report initial findings
-  before going deep.
+- When a failure's first read does not explain it, tell the user in a line
+  or two what you found and what you will try next, and keep going. Add
+  temporary logging instead of guessing, and remove it afterwards unless
+  the failure is likely to recur.
 - Keep behavior unchanged unless asked, and do not add single-use helpers or
   new files without a reason.
 - Keep personal notes, plans, to-do lists and logs in `.ai-scratchpad/`
