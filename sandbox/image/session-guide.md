@@ -196,7 +196,19 @@ project.
 - Context7 is configured as an MCP server: use it for current library and
   framework documentation instead of guessing.
 - Claude has LSP code intelligence for Go and Python through gopls and
-  Pyright: prefer it for definitions, references and diagnostics.
+  Pyright. In Go and Python code, navigate with it, for reading as much as
+  for editing, and load the LSP tool the first time a task touches Go or
+  Python:
+  - To learn what a file holds, list its symbols before reading it.
+  - To find a symbol by name, use workspace symbol search.
+  - To follow a call or a type, go to its definition; use hover for its
+    signature and docstring.
+  - To see what uses something, find its references or incoming calls. Do
+    this before changing a signature, renaming or removing.
+
+  Use text search for what the language server does not index: strings,
+  comments, configuration, shell and other languages. Pyright's first
+  answer in a session can be short; repeat the query once.
 
 ## Network
 
@@ -358,8 +370,7 @@ Defaults for any project; the project's own instructions override them.
 - Read first, then code: check the project's docs and search for existing
   helpers and patterns before writing new ones, reuse them, and match the
   project's naming. Hand-roll only when nothing applies, and say why.
-- Use the most precise tool available, such as a language server for
-  definitions and references rather than text search. When a tool fails or
+- Use the most precise tool available. When a tool fails or
   is missing (a language server that does not start, an MCP server error, a
   command not found), tell the user what failed and its error before falling
   back; do not fall back silently.
