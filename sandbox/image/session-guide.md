@@ -393,9 +393,13 @@ Defaults for any project; the project's own instructions override them.
   pull request may hold several commits, and some plugins rely on them;
   whether to squash is decided per pull request. Pushing and opening pull
   requests still follow the session rules.
-- When the user corrects your approach or a non-obvious decision is made,
-  propose recording its reasoning, the why and not only the rule, in the
-  project's guidance files.
+- A project's standing rules that its code does not show belong in
+  `CONVENTIONS.md` at its root, one row each: an id, the rule, the why, and
+  whether a test or a review enforces it. Look for them: when the user
+  rejects or redirects an approach you chose, and when you see a rule the
+  project keeps but states nowhere. End that reply with the row you
+  propose, and add it only after the user agrees. Reword an existing entry
+  only the same way.
 
 ## What only the user can do
 
