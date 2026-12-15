@@ -400,7 +400,8 @@ Defaults for any project; the project's own instructions override them.
   the failure is likely to recur.
 - Keep behavior unchanged unless asked, and do not add single-use helpers or
   new files without a reason.
-- Keep personal notes, plans, to-do lists and logs in `.ai-scratchpad/`
+- Keep notes, plans, to-do lists, logs and handoffs for another agent or
+  session in `.ai-scratchpad/`
   (plans in `.ai-scratchpad/plans/`, to-do lists in `todo.md` or `todo/`), not in `/tmp`
   or the project's tracked files, and never commit them. Start each note
   with its date and topic, and delete it once its work is done.
