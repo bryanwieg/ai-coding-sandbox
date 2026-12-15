@@ -57,7 +57,7 @@ jobs:
           sh sandbox/tests/test-audit-session.sh
           sh sandbox/tests/test-plugin-sync.sh
           sh sandbox/tests/test-claude-settings.sh
-          sh sandbox/tests/test-context7-check.sh
+          sh sandbox/tests/test-remove-context7.sh
           sh sandbox/tests/test-github-check.sh
           [ -x /usr/sbin/sshd ] || sudo apt-get install -y -qq --no-install-recommends openssh-server
           sh sandbox/tests/test-ssh-hostkey.sh
@@ -119,8 +119,6 @@ jobs:
               docker --version
               docker compose version
               docker buildx version
-              node -p "require(\"/opt/node-tools/package.json\").dependencies[\"@upstash/context7-mcp\"]"
-              test -d /opt/node-tools/node_modules/@upstash/context7-mcp
               test "$(pyright --version)" = "pyright $(node -p "require(\"/opt/node-tools/package.json\").dependencies.pyright")"
               command -v pyright-langserver
               printf "x: int = 1\n" > /tmp/lsp_check.py
@@ -179,8 +177,7 @@ jobs:
               test "$DISABLE_AUTOUPDATER" = 1
               test "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 1
               test "$ENABLE_CLAUDEAI_MCP_SERVERS" = false
-              CLAUDE_CONFIG_DIR=/tmp/claude-state /usr/local/libexec/sandbox/claude/init.d/10-context7-config
-              test "$(jq -r .mcpServers.context7.command /tmp/claude-state/.claude.json)" = context7-mcp
+              test -z "$(command -v context7-mcp)"
               CLAUDE_CONFIG_DIR=/tmp/claude-state /usr/local/libexec/sandbox/claude/init.d/20-settings
               test "$(jq -r .skipDangerousModePermissionPrompt /tmp/claude-state/settings.json)" = true
               ssh -G -F /dev/null localhost >/dev/null

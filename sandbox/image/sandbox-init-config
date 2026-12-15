@@ -7,8 +7,8 @@
 #     sandbox-init-config [--reference PATH] [--force]
 #
 # References are opt-in with --reference. It writes .sandbox/env (settings)
-# and, when missing, .sandbox/agent.env (secrets for the agents, asking for
-# an optional Context7 API key), both mode 600 and ignored by Git, plus
+# and, when missing, .sandbox/agent.env (secrets for the agents), both mode
+# 600 and ignored by Git, plus
 # templates that it never overwrites. --force replaces only .sandbox/env.
 set -eu
 
@@ -64,21 +64,9 @@ if ! grep -Fxq agent.env "$config/.gitignore"; then
     printf '\nagent.env\n' >> "$config/.gitignore"
 fi
 if [ ! -e "$config/agent.env" ]; then
-    context7_key=${CONTEXT7_API_KEY:-}
-    if [ -z "$context7_key" ]; then
-        printf 'Context7 API key (optional, input hidden; Enter to skip): ' >&2
-        if [ -t 0 ]; then
-            stty -echo
-            read -r context7_key || context7_key=
-            stty echo
-            echo >&2
-        else
-            read -r context7_key || context7_key=
-        fi
-    fi
     (
         umask 077
-        printf '# Environment variables and secrets for both agents. Values are literal; do\n# not quote them.\n# Optional key for Context7'"'"'s rate limits.\nCONTEXT7_API_KEY=%s\n# MY_SERVICE_TOKEN=your-token\n' "$context7_key" > "$config/agent.env"
+        printf '# Environment variables and secrets for both agents. Values are literal; do\n# not quote them.\n# MY_SERVICE_TOKEN=your-token\n' > "$config/agent.env"
     )
 fi
 [ -e "$config/egress-policy.yaml" ] || cat > "$config/egress-policy.yaml" <<'EOF'

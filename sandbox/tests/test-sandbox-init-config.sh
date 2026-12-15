@@ -8,7 +8,6 @@ init="$root_dir/image/sandbox-init-config"
 policy="$root_dir/image/sandbox-policy"
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
-unset CONTEXT7_API_KEY
 
 # run FOLDER INPUT [ARGUMENTS...]: runs the script for a project at FOLDER,
 # answering its prompts with the lines of INPUT.
@@ -24,7 +23,7 @@ value() {
 
 # References are opt-in, including for projects below src/.
 project=$test_dir/workspace/src/team/My_App
-run "$project" 'secret-key\n'
+run "$project" ''
 env_file=$project/.sandbox/env
 [ "$(stat -c %a "$env_file")" = 600 ]
 [ -z "$(value SANDBOX_REFERENCE "$project")" ]
@@ -35,8 +34,9 @@ env_file=$project/.sandbox/env
 [ "$(value SANDBOX_UID "$project")" = "$(id -u)" ]
 [ "$(value SANDBOX_GID "$project")" = "$(id -g)" ]
 # Secrets go to agent.env; env holds settings only.
-[ "$(value CONTEXT7_API_KEY "$project" agent.env)" = secret-key ]
-if grep -q 'CONTEXT7\|SANDBOX_PROJECT' "$env_file"; then exit 1; fi
+# agent.env starts as a commented template and no prompt waits for input.
+if grep -qv '^#' "$project/.sandbox/agent.env"; then exit 1; fi
+if grep -q 'SANDBOX_PROJECT' "$env_file"; then exit 1; fi
 grep -Fxq env "$project/.sandbox/.gitignore"
 grep -Fxq agent.env "$project/.sandbox/.gitignore"
 [ "$(stat -c %a "$project/.sandbox/agent.env")" = 600 ]
@@ -46,14 +46,14 @@ grep -Fxq agent.env "$project/.sandbox/.gitignore"
 [ ! -e "$project/.sandbox/.env.tmp" ]
 
 # An existing env is kept unless --force, which keeps the templates and
-# agent.env without asking for a key again.
+# agent.env.
 if run "$project" '\n\n'; then exit 1; fi
 grep -Fq 'already exists' "$test_dir/err"
 printf 'https:\n  - kept.example\n' > "$project/.sandbox/egress-policy.yaml"
 printf 'MY_SERVICE_TOKEN=kept-token\n' > "$project/.sandbox/agent.env"
 # Upgrade an existing ignore file without replacing its custom entries.
 printf 'env\ncustom-secret\n' > "$project/.sandbox/.gitignore"
-CONTEXT7_API_KEY=from-env run "$project" '' --force
+run "$project" '' --force
 [ "$(value COMPOSE_PROJECT_NAME "$project")" = my_app ]
 grep -Fq kept.example "$project/.sandbox/egress-policy.yaml"
 grep -Fxq MY_SERVICE_TOKEN=kept-token "$project/.sandbox/agent.env"
@@ -67,13 +67,6 @@ run "$project" '\n\n'
 project=$test_dir/workspace/src/other
 run "$project" '\n' --reference .
 [ -z "$(value SANDBOX_REFERENCE "$project")" ]
-project=$test_dir/no-reference
-run "$project" 'key-without-reference-prompt\n'
-[ -z "$(value SANDBOX_REFERENCE "$project")" ]
-[ "$(value CONTEXT7_API_KEY "$project" agent.env)" = key-without-reference-prompt ]
-project=$test_dir/key-from-env
-CONTEXT7_API_KEY=from-env run "$project" ''
-[ "$(value CONTEXT7_API_KEY "$project" agent.env)" = from-env ]
 
 # An explicit reference folder must be absolute, and can be unrelated.
 project=$test_dir/workspace/src/third
