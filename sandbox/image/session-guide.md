@@ -405,9 +405,8 @@ Defaults for any project; the project's own instructions override them.
   (plans in `.ai-scratchpad/plans/`, to-do lists in `todo.md` or `todo/`), not in `/tmp`
   or the project's tracked files, and never commit them. Start each note
   with its date and topic, and delete it once its work is done.
-- Notes, memories and docs may be out of date: check them against the code
-  before relying on them. When you change behavior, update or remove what
-  describes it, replacing outdated text rather than appending to it.
+- When you change behavior, update or remove what describes it: docs, notes
+  and guidance files. Replace outdated text; do not append to it.
 - Work on a branch, not the default branch, and commit in logical steps. A
   pull request may hold several commits, and some plugins rely on them;
   whether to squash is decided per pull request. Pushing and opening pull
