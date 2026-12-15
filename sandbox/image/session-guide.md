@@ -367,6 +367,11 @@ project.
 
 Defaults for any project; the project's own instructions override them.
 
+- Confirm a detail before you rely on it; do not act on what you assume or
+  remember. For the project, read the code. For a library, framework or
+  CLI, read the installed tool's `--help`, the package's source or its
+  official documentation. Say which source a detail came from, and say so
+  when you could not confirm it.
 - Read first, then code: check the project's docs and search for existing
   helpers and patterns before writing new ones, reuse them, and match the
   project's naming. Hand-roll only when nothing applies, and say why.
