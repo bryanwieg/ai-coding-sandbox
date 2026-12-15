@@ -1,0 +1,19 @@
+#!/bin/sh
+# Remove the Context7 MCP server that earlier images registered in Claude
+# Code's .claude.json: the image no longer ships it, and a leftover entry
+# fails to connect at every start. An entry with another command is the
+# user's own and is kept.
+set -eu
+
+state_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+config_file="$state_dir/.claude.json"
+
+jq -e '.mcpServers.context7.command == "context7-mcp"' "$config_file" >/dev/null 2>&1 || exit 0
+
+temporary_file=$(mktemp "$state_dir/.claude.json.context7.XXXXXX")
+if jq 'del(.mcpServers.context7)' "$config_file" > "$temporary_file"; then
+    mv "$temporary_file" "$config_file"
+else
+    rm -f "$temporary_file"
+    echo "Unable to update $config_file; its Context7 server will fail to connect." >&2
+fi

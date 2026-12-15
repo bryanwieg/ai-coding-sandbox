@@ -2,6 +2,7 @@
 # Install the plugins declared in the image's manifest. Marketplaces are cloned
 # from GitHub through the egress proxy; the manifest checksum is recorded only
 # after every entry succeeds, so a failed synchronization retries next launch.
+# Its remove entries uninstall what an earlier manifest installed.
 # Later launches update them to their marketplaces' latest versions. In Codex
 # sessions, which may run Claude, this waits until Claude is signed in.
 set -eu
@@ -26,7 +27,7 @@ fi
 if [ "$manifest_hash" = "$installed_hash" ]; then
     echo 'Updating Claude Code plugins...' >&2
     claude plugin marketplace update >/dev/null || echo 'Unable to update Claude marketplaces.' >&2
-    grep -Ev '^(#|marketplace |$)' "$plugin_manifest" | while IFS= read -r entry; do
+    grep -Ev '^(#|marketplace |remove |$)' "$plugin_manifest" | while IFS= read -r entry; do
         claude plugin update "$entry" >/dev/null || echo "Unable to update Claude plugin: $entry" >&2
     done
     exit 0
@@ -47,6 +48,24 @@ while IFS= read -r entry; do
                 echo "Unable to add Claude marketplace: $source" >&2
                 failed=true
             fi
+            ;;
+        # shortcut: a failed removal is not told from an absent plugin, the
+        # usual case; check the agent's plugin list first if one ever sticks.
+        'remove marketplace '*)
+            name=${entry#remove marketplace }
+            if ! printf '%s\n' "$name" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+                echo "Invalid Claude marketplace name: $name" >&2
+                exit 1
+            fi
+            claude plugin marketplace remove "$name" >/dev/null 2>&1 || true
+            ;;
+        'remove '*)
+            selector=${entry#remove }
+            if ! printf '%s\n' "$selector" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$'; then
+                echo "Invalid Claude plugin selector: $selector" >&2
+                exit 1
+            fi
+            claude plugin uninstall "$selector" >/dev/null 2>&1 || true
             ;;
         *)
             if ! printf '%s\n' "$entry" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$'; then

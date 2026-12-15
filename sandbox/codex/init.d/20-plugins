@@ -2,7 +2,8 @@
 # Install the plugins declared in the image's manifest once Codex is signed in,
 # also in Claude sessions, which may run Codex.
 # Marketplaces are cloned from GitHub through the egress proxy; the manifest
-# checksum is recorded only after every entry succeeds.
+# checksum is recorded only after every entry succeeds. Its remove entries
+# uninstall what an earlier manifest installed.
 set -eu
 
 plugin_manifest=/usr/local/share/codex/plugins.txt
@@ -41,6 +42,24 @@ while IFS= read -r entry; do
                 echo "Unable to add Codex marketplace: $source" >&2
                 failed=true
             fi
+            ;;
+        # shortcut: a failed removal is not told from an absent plugin, the
+        # usual case; check the agent's plugin list first if one ever sticks.
+        'remove marketplace '*)
+            name=${entry#remove marketplace }
+            if ! printf '%s\n' "$name" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+                echo "Invalid Codex marketplace name: $name" >&2
+                exit 1
+            fi
+            codex plugin marketplace remove "$name" >/dev/null 2>&1 || true
+            ;;
+        'remove '*)
+            selector=${entry#remove }
+            if ! printf '%s\n' "$selector" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$'; then
+                echo "Invalid Codex plugin selector: $selector" >&2
+                exit 1
+            fi
+            codex plugin remove "$selector" >/dev/null 2>&1 || true
             ;;
         *)
             if ! printf '%s\n' "$entry" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$'; then

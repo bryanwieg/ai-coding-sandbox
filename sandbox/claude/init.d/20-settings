@@ -1,9 +1,9 @@
 #!/bin/sh
 # Accept the one-time bypass-permissions dialog. The container is the security
 # boundary, as with Codex's automatic approval, so Claude Code's own permission
-# prompts and bubblewrap sandbox stay off. Without a status line, or with the
-# earlier hand-set capture, set one that saves Claude's plan usage to
-# claude-usage.json and shows ponytail's status line when it is installed.
+# prompts and bubblewrap sandbox stay off. Without a status line, or with an
+# earlier capture, set one that saves Claude's plan usage to
+# claude-usage.json.
 # Other user settings, including any other status line, are preserved.
 set -eu
 
@@ -20,20 +20,25 @@ else
 fi
 
 capture=$(cat <<'EOF'
-d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; p="$d/ponytail-statusline.sh"; [ -f "$p" ] || p="$d/plugins/marketplaces/ponytail/hooks/ponytail-statusline.sh"; if [ -f "$p" ]; then bash "$p" < "$t"; fi; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
+d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
 EOF
 )
-# The capture users set by hand before the sandbox set one; it is replaced.
+# Earlier captures, which also ran Ponytail's status line, are replaced: the
+# one users set by hand, and the one the sandbox set while it shipped Ponytail.
 hand_set=$(cat <<'EOF'
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; bash "$d/ponytail-statusline.sh" < "$t"; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
 EOF
 )
+shipped=$(cat <<'EOF'
+d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; p="$d/ponytail-statusline.sh"; [ -f "$p" ] || p="$d/plugins/marketplaces/ponytail/hooks/ponytail-statusline.sh"; if [ -f "$p" ]; then bash "$p" < "$t"; fi; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
+EOF
+)
 
-if jq -s --arg capture "$capture" --arg hand_set "$hand_set" '
+if jq -s --arg capture "$capture" --arg hand_set "$hand_set" --arg shipped "$shipped" '
     (.[0] // {})
     | .skipDangerousModePermissionPrompt = true
     | if .statusLine == null
-        or ((.statusLine | type) == "object" and .statusLine.command == $hand_set)
+        or ((.statusLine | type) == "object" and (.statusLine.command | IN($hand_set, $shipped)))
       then .statusLine = {type: "command", command: $capture}
       else . end' \
     "$source_file" > "$temporary_file"; then

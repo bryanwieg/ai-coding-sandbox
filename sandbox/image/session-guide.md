@@ -124,7 +124,7 @@ is useful only when `ssh` is on and keys are unlocked.
 ### `agent.env`
 
 Environment variables and secrets for both agents and the commands they run,
-such as `CONTEXT7_API_KEY` (an optional key for Context7's rate limits),
+such as
 `GITHUB_PERSONAL_ACCESS_TOKEN` (for Claude's GitHub plugin, checked at each
 Claude start) or
 the session cleanup settings `SANDBOX_SCRATCHPAD_DAYS`, `SANDBOX_EXIT_CLEANUP`
@@ -193,8 +193,6 @@ project.
   its server and extensions; do not modify them.
 - The default shell is `/bin/bash`, with its history in `/tmp`; the agent
   container's hostname is `sandbox`.
-- Context7 is configured as an MCP server: use it for current library and
-  framework documentation instead of guessing.
 - Claude has LSP code intelligence for Go and Python through gopls and
   Pyright. In Go and Python code, navigate with it, for reading as much as
   for editing, and load the LSP tool the first time a task touches Go or
@@ -215,7 +213,7 @@ project.
 - All traffic leaves through the egress proxy (`HTTPS_PROXY`), which allows
   only listed destinations: HTTPS (port 443) to the base list (the model
   APIs, sign-in, Claude's user content hosts, Google Cloud Storage
-  (`storage.googleapis.com`), Context7, GitHub including its MCP endpoint,
+  (`storage.googleapis.com`), GitHub including its MCP endpoint,
   the VS Code Marketplace, GitLab, Docker Hub, GHCR and LSCR including
   subdomains, PyPI, the Go module proxy and checksum database, and a broad
   list of documentation, reference, Q&A and source code sites) plus the
@@ -254,7 +252,7 @@ project.
     docker compose --env-file .sandbox/env run --rm trust
   ```
 
-  While waiting, use what is reachable: web search, Context7, the
+  While waiting, use what is reachable: web search, the
   installed tools' `--help` and man pages, and sources on allowed hosts
   (GitHub, GitLab, PyPI, the Go module proxy). Say which source an answer
   came from, and continue once the user confirms the host is approved.
@@ -367,33 +365,57 @@ project.
 
 Defaults for any project; the project's own instructions override them.
 
-- Read first, then code: check the project's docs and search for existing
-  helpers and patterns before writing new ones, reuse them, and match the
-  project's naming. Hand-roll only when nothing applies, and say why.
+- Read before you state, decide or recommend. A claim about what code, a
+  file, a command, a tool or a document does or contains must come from
+  reading or running it in this session. This holds for answers, diagnoses,
+  estimates and recommendations as much as for edits.
+  - Give the basis with the claim: the `path:line` you read or the command
+    you ran.
+  - For a library, framework or CLI, the basis is the installed tool's
+    `--help`, the package's source or its official documentation.
+  - Before diagnosing a failure, read its full output and the code that
+    produced it. Do not discard output you need.
+  - What a subagent, a note, a memory or an earlier summary says is a lead.
+    Open the source before repeating it as fact.
+  - When a claim depends on something you have not read, read it now or
+    mark the claim "not checked" in the same sentence. Never state it
+    unmarked.
+  - End a reply that recommends something or reports work with a
+    "Not checked:" line listing what you did not read or run. Omit the line
+    only when there is nothing to list.
+- Before writing new code, search for the project's existing helpers and
+  patterns, reuse them, and match the project's naming. Hand-roll only when
+  nothing applies, and say why.
 - Use the most precise tool available. When a tool fails or
   is missing (a language server that does not start, an MCP server error, a
   command not found), tell the user what failed and its error before falling
-  back; do not fall back silently.
-- Before diagnosing a failure, read its full output and logs. When the cause
-  stays unclear, add temporary logging instead of guessing, and remove it
-  afterwards unless the failure is likely to recur. Report initial findings
-  before going deep.
+  back; do not fall back silently. Also report, in your first reply of a
+  session, each tool or server the session lists as failed to connect, with
+  its error, even when the task does not need it.
+- When a failure's first read does not explain it, tell the user in a line
+  or two what you found and what you will try next, and keep going. Add
+  temporary logging instead of guessing, and remove it afterwards unless
+  the failure is likely to recur.
 - Keep behavior unchanged unless asked, and do not add single-use helpers or
   new files without a reason.
-- Keep personal notes, plans, to-do lists and logs in `.ai-scratchpad/`
+- Keep notes, plans, to-do lists, logs and handoffs for another agent or
+  session in `.ai-scratchpad/`
   (plans in `.ai-scratchpad/plans/`, to-do lists in `todo.md` or `todo/`), not in `/tmp`
   or the project's tracked files, and never commit them. Start each note
   with its date and topic, and delete it once its work is done.
-- Notes, memories and docs may be out of date: check them against the code
-  before relying on them. When you change behavior, update or remove what
-  describes it, replacing outdated text rather than appending to it.
+- When you change behavior, update or remove what describes it: docs, notes
+  and guidance files. Replace outdated text; do not append to it.
 - Work on a branch, not the default branch, and commit in logical steps. A
   pull request may hold several commits, and some plugins rely on them;
   whether to squash is decided per pull request. Pushing and opening pull
   requests still follow the session rules.
-- When the user corrects your approach or a non-obvious decision is made,
-  propose recording its reasoning, the why and not only the rule, in the
-  project's guidance files.
+- A project's standing rules that its code does not show belong in
+  `CONVENTIONS.md` at its root, one row each: an id, the rule, the why, and
+  whether a test or a review enforces it. Look for them: when the user
+  rejects or redirects an approach you chose, and when you see a rule the
+  project keeps but states nowhere. End that reply with the row you
+  propose, and add it only after the user agrees. Reword an existing entry
+  only the same way.
 
 ## What only the user can do
 

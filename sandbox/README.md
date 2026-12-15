@@ -228,12 +228,12 @@ registry for the current init image; Docker reuses cached layers and downloads
 only missing layers. The initializer itself runs without network access.
 `SANDBOX_INIT_IMAGE` selects another image (it must be available in a registry).
 
-It asks for an optional Context7 API key, then creates:
+It creates:
 
 | File | Contents |
 | --- | --- |
 | `.sandbox/env` | Compose settings (mode `0600`) |
-| `.sandbox/agent.env` | Environment variables and secrets for both agents, including `CONTEXT7_API_KEY`, `GITHUB_PERSONAL_ACCESS_TOKEN` and the session cleanup settings under [Session exit](#session-exit) (mode `0600`) |
+| `.sandbox/agent.env` | Environment variables and secrets for both agents, including `GITHUB_PERSONAL_ACCESS_TOKEN` and the session cleanup settings under [Session exit](#session-exit) (mode `0600`) |
 | `.sandbox/.gitignore` | Keeps `env` and `agent.env` out of Git |
 | `.sandbox/egress-policy.yaml` | Destinations this project adds to the base policy |
 | `.sandbox/ssh/config`, `.sandbox/ssh/known_hosts` | SSH client settings and host keys |
@@ -316,8 +316,8 @@ each project needs a folder of its own; earlier releases put most projects
 at `/workspace` itself, where they shared one history and memory. Older
 `.sandbox/env` files need these changes, which take effect with this release:
 
-- Move `CONTEXT7_API_KEY` to `.sandbox/agent.env`. Compose no longer reads
-  it from `.sandbox/env`.
+- Remove `CONTEXT7_API_KEY`, also from `.sandbox/agent.env`: the image no
+  longer includes Context7, and nothing reads the key.
 - Remove `SANDBOX_PROJECT`, `SANDBOX_PROJECT_PATH` and
   `SANDBOX_REFERENCE_MOUNT`. They are ignored: the reference is always at
   `/reference`, and the launch folder is no longer compared with a setting.
@@ -411,7 +411,7 @@ a build stage to `codex exec`). Each session can therefore read both agents'
 credentials. `SANDBOX_AGENT` names the agent the session starts;
 `GH_CONFIG_DIR` is that agent's state volume's `gh` folder.
 `XDG_CONFIG_HOME` defaults to one folder both agents share, `~/.claude/xdg`
-in Claude's state volume, so plugin settings, Ponytail Band ledgers and tool
+in Claude's state volume, so plugin settings and tool
 config (`go env`, Git, pip, Ruff) persist with a read-only home and
 are the same whichever agent runs, including a Codex build that Claude
 started. An explicit `XDG_CONFIG_HOME` is preserved. The home is `/home/agent`;
@@ -440,7 +440,7 @@ Agents have only an internal network. All traffic goes through
 
 - HTTPS (`CONNECT` to port 443) to the base list in
   [`squid/base-policy.yaml`](squid/base-policy.yaml), built into the proxy
-  image: the OpenAI, Anthropic and Context7 hosts, Claude's user content
+  image: the OpenAI and Anthropic hosts, Claude's user content
   hosts (`claudeusercontent.com` and its subdomains), Google Cloud Storage
   (`storage.googleapis.com`, where Claude Code's `/plugin` reads install
   counts; any bucket is reachable there), GitHub (with its Git LFS
@@ -772,13 +772,13 @@ may keep its token in plain text there.
 
 ## Context7
 
-Context7 runs as a local stdio MCP process in the agent container, configured
-at each start in the state volume: in Codex's `config.toml`, and as a
-user-scope server in Claude Code's `.claude.json`. `CONTEXT7_API_KEY` from
-`.sandbox/agent.env` raises its rate limits. The key reaches only the agent's
-environment and is never stored in a volume. Each start checks it with one
-library search, limited to five seconds, and reports the result without ever
-stopping the launch.
+The image no longer includes the Context7 MCP server, and the base policy no
+longer allows `context7.com`. Earlier images registered the server in the
+state volume, so each start removes that entry (`10-remove-context7`): from
+Codex's `config.toml` and from Claude Code's `.claude.json`. A Context7 server
+you configured yourself, with another command, is kept; it needs
+`.context7.com` in the project's egress policy. A `CONTEXT7_API_KEY` left in
+`.sandbox/agent.env` is unused and can be deleted.
 
 ## Claude Code settings
 
@@ -792,10 +792,9 @@ the project's own `.claude/settings.json`.
 
 When `settings.json` has no `statusLine`, `20-settings` also sets one that
 saves Claude's plan usage to `claude-usage.json` in the config folder (read by
-phased-delivery's `claude-usage.py`) and shows Ponytail's status line when
-Ponytail is installed. It replaces only the earlier hand-set capture command,
-which ran Ponytail's script unconditionally. Any other status line is kept and
-then captures no usage.
+phased-delivery's `claude-usage.py`). It replaces only the earlier capture
+commands, which also ran Ponytail's status line. Any other status line is kept
+and then captures no usage.
 
 ## Bundled plugins
 
@@ -808,7 +807,7 @@ update Claude's marketplaces and plugins to their latest versions, which apply
 from that session on, and a failed update keeps the installed version; Codex's
 later starts do no plugin work. Codex installs plugins only once it is signed in, and
 Claude, in Codex sessions, likewise; until then the other agent's setup
-stays quiet. The Context7 key is checked once per start. Both
+stays quiet. Both
 manifests can name GitHub-hosted marketplaces (`marketplace owner/repo`),
 cloned through the GitHub entries. Plugins that need the npm registry cannot
 install. Claude's GitHub plugin requires `GITHUB_PERSONAL_ACCESS_TOKEN` in
@@ -818,9 +817,11 @@ to `api.github.com` (`sandbox-check-github`) and highlights a missing or
 rejected token, or one it could not check, without stopping the launch.
 Claude's `gopls-lsp` and `pyright-lsp` plugins give it LSP code intelligence
 for Go and Python through the image's gopls and Pyright language servers.
-Both agents include Ponytail from its own
-marketplace, `DietrichGebert/ponytail`, with its lifecycle hooks, and the
-user's own plugins from `bryanwieg/ai-coding-plugins`.
+Both agents include the user's own plugins from
+`bryanwieg/ai-coding-plugins`. A plugin dropped from a manifest stays installed
+in the state volume; a `remove <plugin>@<marketplace>` or
+`remove marketplace <name>` entry uninstalls it there, as the manifests do for
+Ponytail, which earlier images shipped.
 `check-sandbox` rejects malformed entries.
 
 ## Tools in the image
@@ -848,7 +849,7 @@ gopls is built from the Go module in [`gopls/`](gopls/), which pins its
 version, and installed as `/usr/local/bin/gopls`. `GOPLSCACHE` puts its file
 cache in `/cache/gopls`, in the same volume, because the home is read-only.
 Pyright (`pyright` and `pyright-langserver`) is pinned in `package.json` and
-installed with Context7 in `/opt/node-tools`.
+installed in `/opt/node-tools`.
 
 The default shell is `/bin/bash` (both the login shell and `$SHELL`), and
 both agent services use the hostname `sandbox`. Start one with
@@ -1038,7 +1039,7 @@ are the only check.
 Dependabot checks Codex and Claude Code daily. Its weekly
 maintenance group covers Docker images (including the SDK supplying
 PowerShell and the `golang` image supplying Go), Compose images,
-GitHub Actions, Context7 and Pyright (`package.json`), gopls (the
+GitHub Actions, Pyright (`package.json`), gopls (the
 `sandbox/gopls` module)
 and Python tools (`requirements.in`, with every dependency locked by hash in
 the `pip-compile` output `requirements.txt`). Dependency installs use independent build stages
