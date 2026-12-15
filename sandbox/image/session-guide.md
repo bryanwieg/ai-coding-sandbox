@@ -124,7 +124,7 @@ is useful only when `ssh` is on and keys are unlocked.
 ### `agent.env`
 
 Environment variables and secrets for both agents and the commands they run,
-such as `CONTEXT7_API_KEY` (an optional key for Context7's rate limits),
+such as
 `GITHUB_PERSONAL_ACCESS_TOKEN` (for Claude's GitHub plugin, checked at each
 Claude start) or
 the session cleanup settings `SANDBOX_SCRATCHPAD_DAYS`, `SANDBOX_EXIT_CLEANUP`
@@ -193,8 +193,6 @@ project.
   its server and extensions; do not modify them.
 - The default shell is `/bin/bash`, with its history in `/tmp`; the agent
   container's hostname is `sandbox`.
-- Context7 is configured as an MCP server: use it for current library and
-  framework documentation instead of guessing.
 - Claude has LSP code intelligence for Go and Python through gopls and
   Pyright. In Go and Python code, navigate with it, for reading as much as
   for editing, and load the LSP tool the first time a task touches Go or
@@ -215,7 +213,7 @@ project.
 - All traffic leaves through the egress proxy (`HTTPS_PROXY`), which allows
   only listed destinations: HTTPS (port 443) to the base list (the model
   APIs, sign-in, Claude's user content hosts, Google Cloud Storage
-  (`storage.googleapis.com`), Context7, GitHub including its MCP endpoint,
+  (`storage.googleapis.com`), GitHub including its MCP endpoint,
   the VS Code Marketplace, GitLab, Docker Hub, GHCR and LSCR including
   subdomains, PyPI, the Go module proxy and checksum database, and a broad
   list of documentation, reference, Q&A and source code sites) plus the
@@ -254,7 +252,7 @@ project.
     docker compose --env-file .sandbox/env run --rm trust
   ```
 
-  While waiting, use what is reachable: web search, Context7, the
+  While waiting, use what is reachable: web search, the
   installed tools' `--help` and man pages, and sources on allowed hosts
   (GitHub, GitLab, PyPI, the Go module proxy). Say which source an answer
   came from, and continue once the user confirms the host is approved.
