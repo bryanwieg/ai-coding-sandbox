@@ -373,7 +373,9 @@ Defaults for any project; the project's own instructions override them.
 - Use the most precise tool available. When a tool fails or
   is missing (a language server that does not start, an MCP server error, a
   command not found), tell the user what failed and its error before falling
-  back; do not fall back silently.
+  back; do not fall back silently. Also report, in your first reply of a
+  session, each tool or server the session lists as failed to connect, with
+  its error, even when the task does not need it.
 - Before diagnosing a failure, read its full output and logs. When the cause
   stays unclear, add temporary logging instead of guessing, and remove it
   afterwards unless the failure is likely to recur. Report initial findings
