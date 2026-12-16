@@ -5,7 +5,7 @@ host that can run the rootless daemon."""
 
 import pytest
 
-from conftest import docker, write_stub
+from conftest import docker, docker_name, write_stub
 from lifecycle import Lifecycle, wait_status
 from lifecycle import build as build_lifecycle
 from session_daemon import IMAGE, Daemon, build
@@ -62,7 +62,7 @@ def daemons(setup, label, run_id, request):
     made = []
 
     def make(admitted_by=broker):
-        name = f"{run_id}-daemon-{request.node.name[:30]}"
+        name = f"{run_id}-daemon-{docker_name(request)}"
         made.append(Daemon(name, label, network, admitted_by))
         return made[-1]
 
@@ -73,7 +73,7 @@ def daemons(setup, label, run_id, request):
 
 @pytest.fixture
 def own_broker(label, run_id, request):
-    broker = Lifecycle(f"{run_id}-daemon-{request.node.name[:30]}-broker", label)
+    broker = Lifecycle(f"{run_id}-daemon-{docker_name(request)}-broker", label)
     broker.start()
     return broker
 

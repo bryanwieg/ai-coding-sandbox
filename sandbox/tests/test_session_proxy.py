@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import SANDBOX, docker, wait_until
+from conftest import SANDBOX, docker, docker_name, wait_until
 from lifecycle import Lifecycle, build, wait_status
 
 pytestmark = [pytest.mark.docker, pytest.mark.timeout(600)]
@@ -499,7 +499,7 @@ def test_a_reload_applies_the_policy_in_place(proxy):
 @pytest.fixture
 def fresh_broker(network, request):
     broker = Lifecycle(
-        f"{network['run_id']}-proxy-{request.node.name[:40]}", network["label"]
+        f"{network['run_id']}-proxy-{docker_name(request)}", network["label"]
     )
     broker.start()
     return broker

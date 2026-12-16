@@ -5,6 +5,7 @@ carry the `docker` marker: `pytest -m 'not docker'` runs the host tests only.
 """
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -128,6 +129,13 @@ def in_container(image, script, options=(), user="", entrypoint=True):
         user=user,
         image=image,
     )
+
+
+def docker_name(request):
+    """The test's full name, parameters included, as Docker names allow it:
+    distinct for each test and parameter, and the same for every container or
+    volume one test makes, so a restarted daemon finds its data again."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", request.node.name).strip("-")
 
 
 @pytest.fixture(scope="session")

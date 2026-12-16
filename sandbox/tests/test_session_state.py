@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_args, run, wait_until
+from conftest import SANDBOX, docker, docker_args, docker_name, run, wait_until
 from lifecycle import Lifecycle, build, wait_status
 
 pytestmark = [pytest.mark.docker, pytest.mark.timeout(300)]
@@ -46,7 +46,7 @@ def broker(image, label, run_id):
 
 @pytest.fixture
 def fresh_broker(image, label, run_id, request):
-    broker = Lifecycle(f"{run_id}-state-{request.node.name[:40]}", label)
+    broker = Lifecycle(f"{run_id}-state-{docker_name(request)}", label)
     broker.start()
     return broker
 

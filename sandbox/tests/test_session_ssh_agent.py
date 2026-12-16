@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from conftest import SANDBOX, docker, run
+from conftest import SANDBOX, docker, docker_name, run
 from lifecycle import Lifecycle, build
 
 pytestmark = [
@@ -140,7 +140,7 @@ class Agent:
 @pytest.fixture
 def agent(image, label, run_id, request, exec_tmp):
     exec_tmp.chmod(0o755)
-    return Agent(f"{run_id}-ssh-{request.node.name[:40]}", label, exec_tmp)
+    return Agent(f"{run_id}-ssh-{docker_name(request)}", label, exec_tmp)
 
 
 def output_of(result):

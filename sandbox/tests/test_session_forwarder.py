@@ -12,7 +12,7 @@ import urllib.request
 
 import pytest
 
-from conftest import SANDBOX, docker, wait_until
+from conftest import SANDBOX, docker, docker_name, wait_until
 from lifecycle import Lifecycle
 from lifecycle import build as build_lifecycle
 from session_daemon import Daemon
@@ -112,7 +112,7 @@ def forwarders(setup, label, run_id, request):
     def start(ports, *options, admitted_by=broker):
         """Start a forwarder with SANDBOX_PUBLISH_PORTS=PORTS; OPTIONS are
         extra docker create options."""
-        forwarder = Forwarder(f"{run_id}-forwarder-{request.node.name[:30]}")
+        forwarder = Forwarder(f"{run_id}-forwarder-{docker_name(request)}")
         made.append(forwarder)
         created = docker(
             "create --name {name} --label {label} --network {publish} --user 65534:65534"
