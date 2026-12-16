@@ -58,16 +58,17 @@ def stubs(exec_tmp_factory):
     return folder
 
 
-def start(stubs, label, command, input=None, **values):
-    """Run sandbox-start's container with no init hooks, the stub launcher and
-    the recording exit hook; COMMAND and VALUES add to the docker run
-    arguments as docker() takes them."""
+def start(stubs, label, command, input=None, record_hooks=True, **values):
+    """Run sandbox-start's container with no init hooks and the stub launcher,
+    and with RECORD_HOOKS the recording exit hook in place of the image's;
+    COMMAND and VALUES add to the docker run arguments as docker() takes them."""
     mounts = [
         f"{stubs}/empty:{LIBEXEC}/{folder}init.d:ro"
         for folder in ("", "claude/", "codex/")
     ]
     mounts += [f"{stubs}/agent:{LIBEXEC}/claude/agent:ro", f"{stubs}/out:/out"]
-    mounts += [f"{stubs}/exit.d:{LIBEXEC}/exit.d:ro"]
+    if record_hooks:
+        mounts += [f"{stubs}/exit.d:{LIBEXEC}/exit.d:ro"]
     volumes = [argument for mount in mounts for argument in ("-v", mount)]
     return docker(
         "run --init --rm --label {label} --user {user} --read-only --tmpfs /tmp:mode=1777"
@@ -195,6 +196,7 @@ def test_normal_exit_deletes_merged_branches(exec_tmp, label, agent_image, held,
         stubs,
         label,
         "--network none {mount} -v {shared} -w {repo} -e SANDBOX_SESSION=1 {image} sandbox-start",
+        record_hooks=False,
         mount=held.mount("agents"),
         shared=f"{exec_tmp}:{exec_tmp}",
         repo=repo,
