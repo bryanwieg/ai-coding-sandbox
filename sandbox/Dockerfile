@@ -1,12 +1,12 @@
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-runtime
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-runtime
 
 # Microsoft now ships PowerShell in its SDK image. Dependabot tracks this
 # source; only PowerShell and its .NET runtime reach the agent images.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:87de5cc6cb291ce3cea5db0565351abee0eb95fdb3ab0c436467ddef9ba652e3 AS powershell-upstream
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:d8c3a22b28ed802b2e458f9d4f77314219eb70068a337c9ce3f0f18f4bcfd006 AS powershell-upstream
 
 # Dependabot tracks this source by its full version tag and digest; only the
 # Go distribution under /usr/local/go reaches the agent images.
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-upstream
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-upstream
 
 FROM go-upstream AS lifecycle-build
 COPY lifecycle/ /src/
@@ -21,7 +21,7 @@ COPY gopls/ /src/
 RUN cd /src \
     && CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags='-s -w' -o /out/gopls golang.org/x/tools/gopls
 
-FROM python:3.15-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS python-runtime
+FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS python-runtime
 
 # Keep independently updated dependencies out of each other's build cache.
 COPY requirements.txt /opt/python-tools/requirements.txt
@@ -61,7 +61,7 @@ RUN cd /opt/codex \
 
 # Supplies the Docker CLI and its compose and buildx plugins to the agent
 # images, and the rootless daemon of sessions that allow Docker.
-FROM docker:29.10.1-dind-rootless@sha256:d12e914c6dbd549c4aa73d88ea64636cedce7e5b1320d89021f73a1a10774745 AS docker-upstream
+FROM docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9 AS docker-upstream
 
 # Rootless session daemon. Any runtime UID from 500 to 65533 gets a fixed,
 # root-owned identity whose group equals the UID, so no per-user build and no
@@ -93,7 +93,7 @@ USER 1000
 
 # Published port forwarder. It only relays the ports in SANDBOX_PUBLISH_PORTS
 # from the host to the session daemon, and ends with the session group.
-FROM alpine/socat:1.8.1.3@sha256:0e7fa20211dba39c1759e602901c4b0121a17ab626cdce7f2c001ad73a5f6771 AS session-forwarder
+FROM alpine/socat:1.8.1.3@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed AS session-forwarder
 USER 65534:65534
 COPY --chmod=0755 image/sandbox-forward /usr/local/bin/sandbox-forward
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
@@ -107,7 +107,7 @@ USER 13:13
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "serve"]
 
 # Offline project initializer, independent of both agent images.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS session-init
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-init
 COPY --chmod=0755 image/sandbox-init-config /usr/local/bin/sandbox-init-config
 USER 65534:65534
 CMD ["/usr/local/bin/sandbox-init-config"]
@@ -117,7 +117,7 @@ CMD ["/usr/local/bin/sandbox-init-config"]
 # world-writable so that the runtime UID, unknown at build time, can create
 # the socket in a fresh volume; the socket is 0600.
 # ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS session-ssh-agent
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-ssh-agent
 RUN apk add --no-cache openssh-client \
     && install -d -m 1777 /run/ssh-agent \
     && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
@@ -324,5 +324,5 @@ USER agent
 
 # Every caller names its target. Kept as the final stage so that an
 # untargeted build fails instead of silently producing an agent image.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS no-target
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS no-target
 RUN echo 'Name an image with --target, such as agent.' >&2; exit 1
