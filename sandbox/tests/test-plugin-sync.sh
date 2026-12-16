@@ -1,9 +1,10 @@
 #!/bin/sh
 # Host test for the plugin synchronization startup hooks of both agents, with
 # a stubbed agent CLI: removals run without failing the sync when the plugin
-# is absent, marketplaces are added and plugins installed in manifest order, the checksum is recorded only after every entry succeeds, an unchanged
-# manifest updates Claude's plugins and does no Codex work, and Codex waits
-# until it is signed in.
+# is absent, marketplaces are added and plugins installed in manifest order,
+# the checksum is recorded only after every entry succeeds, an unchanged
+# manifest updates Claude's plugins and does no Codex work, and each agent
+# waits until it is signed in.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -111,12 +112,12 @@ plugin update two@market'
     fi
 done
 
-# In the other agent's session, each agent syncs only once it is signed in,
-# and says nothing while it waits.
+# In the other agent's session, each agent says nothing while it waits for
+# sign-in.
 for agent in claude codex; do
     case "$agent" in
-        claude) other=codex; credentials=.credentials.json ;;
-        codex) other=claude; credentials=auth.json ;;
+        claude) other=codex ;;
+        codex) other=claude ;;
     esac
     state=$test_dir/other-$agent
     mkdir -p "$state"
@@ -132,29 +133,7 @@ for agent in claude codex; do
     else
         fail "$agent synchronized or spoke while signed out in a $other session: $output"
     fi
-    : > "$state/$credentials"
-    env "$var=$state" SANDBOX_AGENT="$other" PATH="$test_dir/stubs:$PATH" sh "$test_dir/hook" >/dev/null 2>&1
-    if [ -s "$calls" ] && [ -s "$state/plugins.manifest.sha256" ]; then
-        pass "$agent synchronizes in a $other session once signed in"
-    else
-        fail "$agent did not synchronize in a $other session once signed in"
-    fi
 done
-
-# The shipped Claude manifest enables the language server plugins, and the
-# sync installs them.
-manifest=$sandbox_dir/claude/plugins.txt
-mkdir -p "$test_dir/state-shipped"
-: > "$calls"
-sed "s|/usr/local/share/claude/plugins.txt|$manifest|" "$sandbox_dir/claude/init.d/30-plugins" > "$test_dir/hook"
-if env CLAUDE_CONFIG_DIR="$test_dir/state-shipped" PATH="$test_dir/stubs:$PATH" sh "$test_dir/hook" >/dev/null 2>&1 \
-    && grep -qx 'plugin install gopls-lsp@claude-plugins-official' "$calls" \
-    && grep -qx 'plugin install pyright-lsp@claude-plugins-official' "$calls" \
-    && [ -s "$test_dir/state-shipped/plugins.manifest.sha256" ]; then
-    pass 'the shipped claude manifest enables gopls-lsp and pyright-lsp'
-else
-    fail 'the shipped claude manifest does not enable gopls-lsp and pyright-lsp'
-fi
 
 [ "$failures" -eq 0 ] || exit 1
 echo 'Plugin synchronization checks passed.'

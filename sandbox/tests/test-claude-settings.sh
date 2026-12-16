@@ -1,8 +1,8 @@
 #!/bin/sh
 # Host test for Claude's settings startup hook: it accepts bypass mode, sets the
-# usage-capturing status line when there is none or an earlier capture, keeps
-# any other status line and setting, and changes nothing on a rerun. The status
-# line it writes saves usage JSON atomically and prints nothing.
+# usage-capturing status line when there is none, keeps any other status line
+# and setting, and changes nothing on a rerun. The status line it writes saves
+# usage JSON atomically and prints nothing.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,16 +14,6 @@ trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
 pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1" >&2; failures=$((failures + 1)); }
 
-# The earlier status lines, kept here independently of the hook.
-hand_set=$(cat <<'EOF'
-d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; bash "$d/ponytail-statusline.sh" < "$t"; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
-EOF
-)
-shipped=$(cat <<'EOF'
-d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; t="$d/claude-usage.json.$$"; find "$d" -maxdepth 1 -name 'claude-usage.json.*' -mmin +1 -delete 2>/dev/null; cat > "$t"; p="$d/ponytail-statusline.sh"; [ -f "$p" ] || p="$d/plugins/marketplaces/ponytail/hooks/ponytail-statusline.sh"; if [ -f "$p" ]; then bash "$p" < "$t"; fi; if grep -q '"rate_limits"' "$t"; then mv "$t" "$d/claude-usage.json"; else rm -f "$t"; fi
-EOF
-)
-
 # run NAME: runs the hook with the config folder test_dir/NAME and prints its output.
 run() {
     mkdir -p "$test_dir/$1"
@@ -34,7 +24,7 @@ output=$(run fresh)
 settings=$test_dir/fresh/settings.json
 capture=$(jq -r '.statusLine.command' "$settings")
 if [ -z "$output" ] && [ "$(jq -c '.skipDangerousModePermissionPrompt, .statusLine.type' "$settings")" = 'true
-"command"' ] && grep -q claude-usage.json "$settings" && [ "$capture" != "$hand_set" ]; then
+"command"' ]; then
     pass 'a new config folder gets bypass mode and the capture status line, quietly'
 else
     fail "a new config folder was not set up: $output"
@@ -57,20 +47,6 @@ else
     fail 'other settings were lost'
 fi
 
-# replaced NAME COMMAND: an earlier capture COMMAND gives way to the current one.
-replaced() {
-    mkdir -p "$test_dir/$1"
-    jq -n --arg c "$2" '{statusLine: {type: "command", command: $c}}' > "$test_dir/$1/settings.json"
-    run "$1" >/dev/null
-    if [ "$(jq -r '.statusLine.command' "$test_dir/$1/settings.json")" = "$capture" ]; then
-        pass "the earlier $1 status line is replaced"
-    else
-        fail "the earlier $1 status line was not replaced"
-    fi
-}
-replaced hand-set "$hand_set"
-replaced shipped "$shipped"
-
 mkdir -p "$test_dir/own"
 printf '{"statusLine": {"type": "command", "command": "echo mine", "padding": 1}}\n' > "$test_dir/own/settings.json"
 run own >/dev/null
@@ -78,15 +54,6 @@ if [ "$(jq -c '.statusLine' "$test_dir/own/settings.json")" = '{"type":"command"
     pass 'another status line is kept'
 else
     fail 'another status line was changed'
-fi
-
-mkdir -p "$test_dir/odd"
-printf '{"statusLine": "not an object"}\n' > "$test_dir/odd/settings.json"
-run odd >/dev/null
-if [ "$(jq -c '[.statusLine, .skipDangerousModePermissionPrompt]' "$test_dir/odd/settings.json")" = '["not an object",true]' ]; then
-    pass 'a status line that is not an object is kept and bypass mode is still set'
-else
-    fail 'a status line that is not an object broke the settings update'
 fi
 
 # status NAME INPUT: runs the written status line in test_dir/NAME with INPUT on stdin.

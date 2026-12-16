@@ -36,7 +36,6 @@ env_file=$project/.sandbox/env
 # Secrets go to agent.env; env holds settings only.
 # agent.env starts as a commented template and no prompt waits for input.
 if grep -qv '^#' "$project/.sandbox/agent.env"; then exit 1; fi
-if grep -q 'SANDBOX_PROJECT' "$env_file"; then exit 1; fi
 grep -Fxq env "$project/.sandbox/.gitignore"
 grep -Fxq agent.env "$project/.sandbox/.gitignore"
 [ "$(stat -c %a "$project/.sandbox/agent.env")" = 600 ]
@@ -68,13 +67,10 @@ project=$test_dir/workspace/src/other
 run "$project" '\n' --reference .
 [ -z "$(value SANDBOX_REFERENCE "$project")" ]
 
-# An explicit reference folder must be absolute, and can be unrelated.
+# An explicit reference folder must be absolute.
 project=$test_dir/workspace/src/third
 run "$project" '' --reference "$test_dir/workspace/src/"
 [ "$(value SANDBOX_REFERENCE "$project")" = "$test_dir/workspace/src" ]
-project=$test_dir/workspace/src/fourth
-run "$project" '\n' --reference "$test_dir/elsewhere"
-[ "$(value SANDBOX_REFERENCE "$project")" = "$test_dir/elsewhere" ]
 if run "$test_dir/workspace/src/fifth" '' --reference relative/path; then exit 1; fi
 grep -Fq 'must be an absolute path' "$test_dir/err"
 

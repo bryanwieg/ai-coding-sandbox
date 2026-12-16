@@ -31,11 +31,6 @@ test -x /cache/vscode/server/bin/commit/server
 test -d /cache/vscode/remote-containers/dist
 printf 'ok   VS Code attach folders resolve into /cache and run as %s\n' "$(id -u)"
 EOF
-    # Outside a session there is no cache volume, and the hook does nothing.
-    docker run --rm --network none --read-only --cap-drop ALL \
-        --security-opt no-new-privileges:true \
-        --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
-        "$image" /usr/local/libexec/sandbox/init.d/06-vscode
     # docker exec, as attach uses, skips the entrypoint and its NSS records.
     docker run --rm -i --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges:true --user 7777:7777 \

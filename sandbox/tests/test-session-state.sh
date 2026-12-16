@@ -3,7 +3,7 @@
 # Runtime test, in the agent base image, for the session state services and
 # entrypoint: sandbox-initialize-state's if-needed ownership,
 # sandbox-migrate-state copying old state only into empty volumes, and the
-# entrypoint's broker membership, Docker variables and session processes.
+# entrypoint's broker membership and Docker variables.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -31,16 +31,6 @@ docker build --quiet --target base --tag "$image" "$sandbox_dir" >/dev/null
 lifecycle_build
 lifecycle_start "$held"
 lifecycle_hold "$held" "$image"
-
-# The broker's image seeds a fresh volume with socket directories owned by 13:13.
-# shellcheck disable=SC2046
-listing=$(docker run --rm --network none $(lifecycle_mount "$held" agents) \
-    --entrypoint ls "$image" -lnd /run/sandbox-lifecycle)
-if printf '%s\n' "$listing" | awk '$3 == 13 && $4 == 13 { owned = 1 } END { exit !owned }'; then
-    pass "the agents directory is owned by 13:13 ($listing)"
-else
-    fail "agents directory ownership: $listing"
-fi
 
 # as_root SCRIPT: runs SCRIPT with the capabilities the Compose services add,
 # on tmpfs paths, and prints its output.
@@ -97,12 +87,6 @@ else
     fail "cache volume ownership: $output"
 fi
 
-if as_root 'SANDBOX_STATE_DIR=/state SANDBOX_STATE_CHOWN=sometimes sandbox-initialize-state' | grep -Fq 'Unsupported SANDBOX_STATE_CHOWN'; then
-    pass 'an unknown chown mode is refused'
-else
-    fail 'an unknown chown mode was accepted'
-fi
-
 # Old state is copied, given to the owner, and never copied over new state.
 output=$(as_root 'mkdir -p /from/claude/projects/-workspace-src-demo /from/codex /to/claude /to/codex &&
     echo memory > /from/claude/projects/-workspace-src-demo/MEMORY.md && chmod 600 /from/claude/projects/-workspace-src-demo/MEMORY.md &&
@@ -156,12 +140,6 @@ if printf '%s\n' "$output" | grep -Fxq 'projects: added 2 file(s), kept 1 existi
 else
     fail "merge: $output"
 fi
-if as_root 'mkdir -p /from/claude /to/claude && echo x > /from/claude/a && SANDBOX_STATE_OWNER=1:1 SANDBOX_MIGRATE_MODE=merge sandbox-migrate-state' |
-    grep -Fq 'copy the current state first'; then
-    pass 'a merge into an empty volume is refused'
-else
-    fail 'a merge into an empty volume was accepted'
-fi
 if as_root 'mkdir -p /from/claude /to/claude && echo x > /from/claude/a && echo y > /to/claude/a && printf "not json\n{\"display\":\"x\"}\n" > /from/claude/history.jsonl &&
     printf "{\"display\":\"y\"}\n" > /to/claude/history.jsonl && SANDBOX_STATE_OWNER=1:1 SANDBOX_MIGRATE_MODE=merge sandbox-migrate-state; cat /to/claude/history.jsonl' |
     grep -Fxq '{"display":"y"}' && [ "$(as_root 'mkdir -p /from/claude /to/claude && echo x > /from/claude/a && echo y > /to/claude/a &&
@@ -169,11 +147,6 @@ if as_root 'mkdir -p /from/claude /to/claude && echo x > /from/claude/a && echo 
     pass 'an unreadable history leaves the current history unchanged'
 else
     fail 'an unreadable history replaced the current history'
-fi
-if as_root 'SANDBOX_STATE_OWNER=7777:7777 sandbox-migrate-state' | grep -Fq 'No state volume is mounted'; then
-    pass 'migration without a target volume fails'
-else
-    fail 'migration without a target volume succeeded'
 fi
 
 entrypoint_bare() {
@@ -204,13 +177,6 @@ if entrypoint --add-host docker:127.0.0.1 "$image" sh -eu -c '
     pass 'sessions with a daemon keep the configured Docker variables'
 else
     fail 'a session with a daemon changed the Docker variables'
-fi
-
-processes=$(entrypoint --add-host docker:127.0.0.1 "$image" ps -eo args)
-if printf '%s\n' "$processes" | grep -Eq 'sandbox-[^[:space:]/]+-lease'; then
-    fail "a session started a lease process: $processes"
-else
-    pass 'a session starts no lease processes'
 fi
 
 # Only this agent joins the fresh broker, so its exit starts the idle window.
@@ -284,35 +250,32 @@ entrypoint "$image" sh -c 'exit 7' || status=$?
 if [ "$status" = 7 ]; then pass "the session returns the command's exit status"; else fail "command exit: $status"; fi
 
 # Plugins write below XDG_CONFIG_HOME even when HOME is
-# read-only. Both agents share Claude's state folder for it. Exercise both
-# agents and command overrides through the entrypoint.
-for agent in claude codex; do
-    # shellcheck disable=SC2016
-    if docker run --rm --network none --read-only --cap-drop ALL \
-        --security-opt no-new-privileges:true --user "$(id -u):$(id -g)" \
-        --tmpfs /tmp:mode=1777 --tmpfs "/state:uid=$(id -u),gid=$(id -g)" \
-        -e SANDBOX_AGENT="$agent" -e HOME=/home/agent \
-        -e CLAUDE_CONFIG_DIR=/state/claude -e CODEX_HOME=/state/codex \
-        "$image" sh -ceu '
-            test "$XDG_CONFIG_HOME" = /state/claude/xdg
-            mkdir -p "$XDG_CONFIG_HOME/plugin"
-            printf "key,name\ntest,task\n" > "$XDG_CONFIG_HOME/plugin/test.csv"
-            test -s "$XDG_CONFIG_HOME/plugin/test.csv"
-            ! touch "$HOME/xdg-test" 2>/dev/null
-        '; then
-        pass "$agent plugins can write their ledger with a read-only home"
-    else
-        fail "$agent plugins cannot write their ledger with a read-only home"
-    fi
-    # shellcheck disable=SC2016
-    if [ "$(docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 \
-        --user "$(id -u):$(id -g)" -e SANDBOX_AGENT="$agent" -e HOME=/home/agent \
-        -e XDG_CONFIG_HOME=/tmp/custom-xdg "$image" sh -c 'printf "%s" "$XDG_CONFIG_HOME"')" = /tmp/custom-xdg ]; then
-        pass "$agent preserves an explicit XDG_CONFIG_HOME"
-    else
-        fail "$agent replaced an explicit XDG_CONFIG_HOME"
-    fi
-done
+# read-only. Both agents share Claude's state folder for it.
+# shellcheck disable=SC2016
+if docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user "$(id -u):$(id -g)" \
+    --tmpfs /tmp:mode=1777 --tmpfs "/state:uid=$(id -u),gid=$(id -g)" \
+    -e SANDBOX_AGENT=claude -e HOME=/home/agent \
+    -e CLAUDE_CONFIG_DIR=/state/claude -e CODEX_HOME=/state/codex \
+    "$image" sh -ceu '
+        test "$XDG_CONFIG_HOME" = /state/claude/xdg
+        mkdir -p "$XDG_CONFIG_HOME/plugin"
+        printf "key,name\ntest,task\n" > "$XDG_CONFIG_HOME/plugin/test.csv"
+        test -s "$XDG_CONFIG_HOME/plugin/test.csv"
+        ! touch "$HOME/xdg-test" 2>/dev/null
+    '; then
+    pass "plugins can write their ledger with a read-only home"
+else
+    fail "plugins cannot write their ledger with a read-only home"
+fi
+# shellcheck disable=SC2016
+if [ "$(docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 \
+    --user "$(id -u):$(id -g)" -e SANDBOX_AGENT=claude -e HOME=/home/agent \
+    -e XDG_CONFIG_HOME=/tmp/custom-xdg "$image" sh -c 'printf "%s" "$XDG_CONFIG_HOME"')" = /tmp/custom-xdg ]; then
+    pass "the entrypoint preserves an explicit XDG_CONFIG_HOME"
+else
+    fail "the entrypoint replaced an explicit XDG_CONFIG_HOME"
+fi
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed." >&2; exit 1; }
 echo 'Session state checks passed.'

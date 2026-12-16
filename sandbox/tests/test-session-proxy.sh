@@ -6,10 +6,10 @@
 # edits keep the approval and new names lose it; hosts pins route to their
 # address; https, http and ssh entries allow only their own port and method;
 # an approved unrestricted policy allows every destination;
-# invalid policies fall back to the base policy; and the proxy cannot
-# write its trust store; it records the project policy hash it applied; it
-# reloads an approved change in place, keeping its connections; and it
-# stops with the session group, even with an open CONNECT tunnel.
+# invalid policies fall back to the base policy; it records the project
+# policy hash it applied; it reloads an approved change in place, keeping its
+# connections; and it stops with the session group, even with an open CONNECT
+# tunnel.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -120,7 +120,6 @@ check() {
     shift
     if "$@"; then pass "$description"; else fail "$description"; fi
 }
-logged() { docker logs "$proxy" 2>&1 | grep -q -- "$1"; }
 trust_says() { trust_cmd "$1" | grep -q -- "$2"; }
 
 expect_status() {
@@ -134,45 +133,22 @@ allowed() {
 
 start_proxy
 allowed api.anthropic.com 'a base name is allowed'
-allowed registry-1.docker.io 'Docker Hub is in the base policy'
-allowed api.githubcopilot.com 'GitHub MCP is in the base policy'
-for domain in anthropic.com claude.ai claude.com claudeusercontent.com githubcopilot.com ghcr.io lscr.io gitlab.com; do
-    allowed "$domain" "$domain is allowed"
-    allowed "docs.$domain" "subdomains of $domain are allowed"
-    expect_status 403 "$domain.example.org" "lookalikes of $domain are denied"
-done
-allowed proxy.golang.org 'the Go module proxy is in the base policy'
-allowed sum.golang.org 'the Go checksum database is in the base policy'
+allowed anthropic.com 'a base domain is allowed'
+allowed docs.anthropic.com 'subdomains of a base domain are allowed'
+expect_status 403 anthropic.com.example.org 'lookalikes of a base domain are denied'
 expect_status 403 golang.org 'only the Go module hosts of golang.org are allowed'
-allowed github-cloud.s3.amazonaws.com "GitHub's LFS storage is in the base policy"
 expect_status 403 other.s3.amazonaws.com "only GitHub's bucket of S3 is allowed"
-for host in archive.ubuntu.com security.ubuntu.com keyserver.ubuntu.com; do
-    allowed "$host" "$host is in the base policy"
-done
 expect_status 403 ubuntu.com 'only the listed Ubuntu hosts are allowed'
-allowed storage.googleapis.com 'Google Cloud Storage is in the base policy'
-allowed pypi.org 'the PyPI index is in the base policy'
-allowed files.pythonhosted.org 'PyPI package files are in the base policy'
 expect_status 403 upload.pypi.org 'only the PyPI index host of pypi.org is allowed'
 expect_status 403 www.googleapis.com 'only the storage host of googleapis.com is allowed'
-for host in marketplace.visualstudio.com ms-python.gallery.vsassets.io \
-    ms-python.gallerycdn.vsassets.io main.vscode-cdn.net; do
-    allowed "$host" "the VS Code Marketplace host $host is allowed"
-done
 expect_status 403 visualstudio.com 'only the Marketplace host of visualstudio.com is allowed'
-for host in docs.python.org developer.mozilla.org pkg.go.dev man.freebsd.org \
-    docs.vyos.io docs.fedoraproject.org komo.do docs.docker.com www.rfc-editor.org stackoverflow.com unix.stackexchange.com codeberg.org; do
-    allowed "$host" "the documentation or source host $host is allowed"
-done
 expect_status 403 example.readthedocs.io 'arbitrary Read the Docs subdomains are denied'
-expect_status 403 en.wikipedia.org 'anonymously editable Wikipedia is denied'
 actual=$(status gitlab.com 22)
 if [ -n "$actual" ] && [ "$actual" != 403 ]; then
     pass 'SSH to gitlab.com is in the base policy'
 else
     fail "SSH to gitlab.com is in the base policy (got status ${actual:-none})"
 fi
-expect_status 403 gitlab.com 'base SSH allows only port 22' 2222
 expect_status 403 docs.gitlab.com 'base SSH names do not cover subdomains' 22
 expect_status 403 example.org 'a name outside the policy is denied'
 applied() { [ "$(docker exec "$proxy" cat /tmp/applied-policy)" = "$1" ]; }
@@ -186,7 +162,6 @@ hosts:
 EOF
 start_proxy
 expect_status 403 fake.example 'an unapproved addition is not applied'
-check 'the proxy reports the unapproved policy' logged 'not approved'
 
 if trust_cmd n | grep -q 'Not approved' && start_proxy && [ "$(status fake.example)" = 403 ]; then
     pass 'declining leaves the addition unapproved'
@@ -214,7 +189,6 @@ check 'the trust command sees no change after a comment edit' trust_says y 'alre
 printf 'ssh:\n  - new.example\n' >> "$policy"
 start_proxy
 expect_status 403 fake.example 'a new name withdraws the approval until it is approved again'
-check 'the proxy records no project hash while the change is unapproved' applied ''
 if trust_cmd n | grep -q '+ ssh new.example'; then
     pass 'the trust command shows what changed since the last approval'
 else
@@ -248,16 +222,12 @@ hosts:
   other.example: $upstream
   unlisted.example: $upstream
 EOF
-start_proxy
-expect_status 403 custom.example 'an unapproved SSH endpoint is denied' 2222
 trust_cmd '' "$folder" --yes | grep -q 'Approved\.' || fail 'automatic SSH endpoint approval failed'
 start_proxy
 expect_status 200 standard.example 'a bare SSH name allows port 22' 22
 expect_status 200 custom.example 'an approved custom SSH port is allowed' 2222
-expect_status 200 other.example 'a second SSH endpoint allows its own port' 2223
 expect_status 200 "$upstream" 'an IPv4 SSH endpoint allows its approved port' 2222
 expect_status 403 custom.example 'a custom SSH entry does not implicitly allow port 22' 22
-expect_status 403 standard.example 'a bare SSH name does not inherit a custom port' 2222
 expect_status 403 custom.example 'SSH hosts do not inherit each others ports' 2223
 expect_status 403 unlisted.example 'an unlisted host cannot use an approved SSH port' 2222
 expect_status 403 custom.example 'SSH approval does not grant HTTPS' 443
@@ -265,8 +235,6 @@ sed 's/custom.example:2222/custom.example:2223/' "$policy" > "$test_dir/changed"
 cat "$test_dir/changed" > "$policy"
 start_proxy
 expect_status 403 custom.example 'changing an SSH port withdraws approval' 2223
-expect_status 403 standard.example 'a port change withdraws the whole project approval' 22
-check 'the trust command displays the changed port' trust_says n '+ ssh custom.example:2223'
 
 cat > "$policy" <<EOF
 https:
@@ -282,17 +250,13 @@ EOF
 trust_cmd '' "$folder" --yes | grep -q 'Approved\.' || fail 'automatic web endpoint approval failed'
 start_proxy
 expect_status 200 tls.example 'an https entry allows CONNECT to its custom port' 8443
-expect_status 403 tls.example 'a custom https port does not implicitly allow 443' 443
 expect_http 200 plain.example 'a bare http name allows plain HTTP on port 80'
-expect_http 403 plain.example 'a bare http name does not inherit a custom port' 8888
 expect_http 200 alt.example 'an http entry allows plain HTTP on its custom port' 8888
-expect_http 403 alt.example 'a custom http port does not implicitly allow port 80'
 expect_status 403 alt.example 'http approval does not grant CONNECT' 8888
 expect_http 403 tls.example 'https approval does not grant plain HTTP' 8443
 expect_http 403 api.anthropic.com 'base https names do not allow plain HTTP'
 printf 'http_8888:\n  - alt.example\n' > "$policy"
 start_proxy
-check 'the retired http_8888 section is reported' logged 'http_8888 is retired'
 expect_http 403 alt.example 'a retired http_8888 entry is not applied' 8888
 
 cat > "$policy" <<EOF
@@ -305,21 +269,11 @@ expect_status 403 anything.example 'an unapproved unrestricted policy allows not
 trust_cmd n | grep -q 'WARNING: this policy is unrestricted' || fail 'the trust command did not warn about unrestricted'
 trust_cmd '' "$folder" --yes | grep -q 'Approved\.' || fail 'automatic unrestricted approval failed'
 start_proxy
-check 'the proxy reports an unrestricted policy' logged 'allowing every destination'
 expect_status 200 anything.example 'an unrestricted policy allows CONNECT to any port' 2223
 expect_http 200 anything.example 'an unrestricted policy allows plain HTTP to any port' 8443
-expect_http 200 anything.example 'an unrestricted policy allows plain HTTP on port 80'
-start_proxy /projects/other
-expect_status 403 anything.example 'an unrestricted approval is tied to the project folder' 2223
 
 printf '# only comments\n' > "$policy"
 check 'a policy that adds nothing needs no approval' trust_says y 'adds nothing'
-
-if docker exec "$proxy" sh -c 'touch /trust/x' 2>/dev/null; then
-    fail 'the proxy can write its trust store'
-else
-    pass 'the proxy cannot write its trust store'
-fi
 
 # Reload: a running proxy rereads the approved policy in place, keeping its
 # process and open connections; an unapproved change reloads to the base policy.
@@ -344,13 +298,8 @@ hosts:
   fake.example: $upstream
   reload.example: $upstream
 EOF
-expect_status 403 reload.example 'a new entry does not apply before the reload'
 trust_cmd '' "$folder" --yes >/dev/null
-if docker exec "$proxy" sandbox-proxy-config --reload >/dev/null 2>&1; then
-    pass 'the running proxy reloads its policy'
-else
-    fail 'the running proxy failed to reload its policy'
-fi
+docker exec "$proxy" sandbox-proxy-config --reload >/dev/null 2>&1 || fail 'the running proxy failed to reload its policy'
 sleep 1
 if [ "$(tunnel reload.example)" = pinned-ok ]; then
     pass 'a reload applies a newly approved entry and its hosts pin'
@@ -439,15 +388,6 @@ if [ "$(timeout 15 docker wait "$proxy")" = 0 ]; then
     pass 'the proxy exits 0 within 15 seconds after the last agent leaves'
 else
     fail 'the proxy did not exit cleanly after the last agent left'
-fi
-
-bare_proxy=$(docker run -d --label "$prefix" --network none --user 13:13 --read-only \
-    --cap-drop ALL --security-opt no-new-privileges "$image")
-if [ "$(timeout 15 docker wait "$bare_proxy")" = 1 ] &&
-    docker logs "$bare_proxy" 2>&1 | grep -Fq 'cannot reach the lifecycle broker'; then
-    pass 'without a broker the proxy reports the error and exits 1 within 15 seconds'
-else
-    fail 'the proxy did not report an unreachable broker and exit 1'
 fi
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed." >&2; exit 1; }

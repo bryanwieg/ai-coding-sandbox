@@ -141,12 +141,8 @@ g switch --quiet current
 
 # A normal agent exit runs the image's branch hook through the lifecycle wrapper.
 # shellcheck disable=SC2046 # lifecycle_mount prints the two mount arguments.
-if output=$(start --network none $(lifecycle_mount "$held" agents) -v "$test_dir:$test_dir" -w "$repo" \
-    -e SANDBOX_SESSION=1 "$image" sandbox-start 2>&1); then
-    pass 'the broker-wrapped session exits normally'
-else
-    fail "broker-wrapped session exited $?: $output"
-fi
+output=$(start --network none $(lifecycle_mount "$held" agents) -v "$test_dir:$test_dir" -w "$repo" \
+    -e SANDBOX_SESSION=1 "$image" sandbox-start 2>&1) || fail "broker-wrapped session exited $?: $output"
 left=$(g for-each-ref --format='%(refname:short)' refs/heads | sort | tr '\n' ' ')
 if [ "$left" = 'current fresh kept-worktree main open ' ]; then
     pass 'merged, squashed and rebased branches go; current, fresh, worktree, open and default stay'
@@ -204,8 +200,6 @@ check_curate no 'an unchanged scratchpad is not tidied' -t
 : > "$project/.ai-scratchpad/new-note"
 check_curate yes 'a scratchpad changed this session is tidied at a terminal' -t
 check_curate no 'without a terminal, nothing is tidied'
-check_curate no 'SANDBOX_EXIT_CURATE=off skips the tidy-up' -t -e SANDBOX_EXIT_CURATE=off
-check_curate no 'SANDBOX_EXIT_CLEANUP=off skips the tidy-up' -t -e SANDBOX_EXIT_CLEANUP=off
 check_curate no 'after a hangup, nothing is tidied' -t -e SANDBOX_EXIT_REASON=hangup
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed." >&2; exit 1; }

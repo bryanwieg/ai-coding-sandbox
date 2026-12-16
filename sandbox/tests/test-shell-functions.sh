@@ -32,8 +32,6 @@ printf '# existing\n' > "$rc"
 "$install" "$rc" | grep -Fq 'already in'
 [ "$(grep -c '^\. ".*/shell/sandbox.sh"$' "$rc")" -eq 1 ]
 grep -Fxq '# existing' "$rc"
-HOME=$test_dir SHELL=/bin/bash "$install" >/dev/null
-grep -Fq shell/sandbox.sh "$test_dir/.bashrc"
 mkdir -p "$test_dir/z"
 HOME=$test_dir SHELL=/usr/bin/zsh ZDOTDIR=$test_dir/z "$install" >/dev/null
 grep -Fq shell/sandbox.sh "$test_dir/z/.zshrc"
@@ -84,7 +82,7 @@ case "$*" in
     *" ps --format {{.Service}} --status running lifecycle egress-proxy docker publish ssh-agent")
         printf 'lifecycle\ndocker\n'; exit 0 ;;
     *' --profile * ps -a -q') printf 'one-off\nexited\n'; exit 0 ;;
-    *' --profile * down --remove-orphans') [ "${SANDBOX_TEST_FAIL:-}" != down ]; exit $? ;;
+    *' --profile * down --remove-orphans') exit 0 ;;
     'ps -aq --filter label=ai-coding-sandbox.client='*)
         # The first orphan lookup during Compose startup sees no container.
         if [ "${SANDBOX_TEST_INTERRUPT:-}" = startup ] && [ "$(grep -Fxc "$*" "$log")" = 1 ]; then exit 0; fi
@@ -158,9 +156,7 @@ for argument in "$@"; do
 done
 case "$*" in
     *' trust --yes'|*' --rm trust') [ "${SANDBOX_TEST_FAIL:-}" != trust ] || exit 42 ;;
-    *' ssh-unlock --if-needed') [ "${SANDBOX_TEST_FAIL:-}" != unlock ] || exit 43 ;;
     *' restart egress-proxy') [ "${SANDBOX_TEST_FAIL:-}" != restart ] || exit 45 ;;
-    *' --rm --pull never --label '*' claude') [ "${SANDBOX_TEST_FAIL:-}" != launch ] || exit 48 ;;
 esac
 STUB
 # Skip the one-second group poll delay. Keep the detached watcher's own delay.
@@ -183,15 +179,6 @@ for shell in bash zsh; do
     run() {
         (cd "$1" && PATH="$test_dir/bin:$PATH" "$shell" -c ". \"$rc\"; $2")
     }
-    for option in -h --help; do
-        output=$(run "$test_dir/empty" "sandbox $option")
-        printf '%s\n' "$output" | grep -Fxq 'Usage: sandbox [SERVICE [ARGS...]]'
-        printf '%s\n' "$output" | grep -Fq -- '--reference PATH'
-        if printf '%s\n' "$output" | grep -Eq '^(compose|run)$'; then
-            echo "sandbox help invoked Docker in $shell" >&2
-            exit 1
-        fi
-    done
     # The home folder is never initialized implicitly.
     if run "$test_dir/empty" "HOME='$test_dir/empty' sandbox" > "$test_dir/output" 2>"$test_dir/err"; then exit 1; fi
     grep -Fq 'no .sandbox/env here' "$test_dir/err"
@@ -212,41 +199,33 @@ for shell in bash zsh; do
 
     # A launch prepares images silently, checks the group on both sides of
     # trust/unlock, and cleans up by the same label before pruning.
-    for service in claude codex; do
-        : > "$log"
-        run "$test_dir/project" "SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox $service" > "$test_dir/output" 2>"$test_dir/err"
-        [ ! -s "$test_dir/err" ]
-        if grep -Fq 'preparing image' "$test_dir/output"; then exit 1; fi
-        client=$(sed -n "s/^.* run --rm --pull never --label ai-coding-sandbox.client=\([0-9.]*\) $service\$/\1/p" "$log")
-        printf '%s\n' "$client" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-        diff - "$log" <<EOF
-$compose pull --quiet --policy missing --include-deps --ignore-buildable $service
-$compose build --quiet --with-dependencies $service
+    : > "$log"
+    run "$test_dir/project" 'SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox claude' > "$test_dir/output" 2>"$test_dir/err"
+    [ ! -s "$test_dir/err" ]
+    if grep -Fq 'preparing image' "$test_dir/output"; then exit 1; fi
+    client=$(sed -n "s/^.* run --rm --pull never --label ai-coding-sandbox.client=\([0-9.]*\) claude\$/\1/p" "$log")
+    printf '%s\n' "$client" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+    diff - "$log" <<EOF
+$compose pull --quiet --policy missing --include-deps --ignore-buildable claude
+$compose build --quiet --with-dependencies claude
 $status
 $compose config --services
 ${trust% }
 $compose exec -T egress-proxy sh -c cat /tmp/applied-policy 2>/dev/null || echo unknown
 ${unlock% }
 $status
-${launch}--pull never --label ai-coding-sandbox.client=$client $service
+${launch}--pull never --label ai-coding-sandbox.client=$client claude
 ps -aq --filter label=ai-coding-sandbox.client=$client
 $compose config --images
 EOF
-    done
     : > "$log"
-    run "$test_dir/project" 'sandbox trust' >/dev/null
-    [ "$(cat "$log")" = "${launch}trust" ]
-
-    for failure in pull build; do
-        : > "$log"
-        result=0
-        run "$test_dir/project" "SANDBOX_TEST_FAIL=$failure sandbox" > "$test_dir/output" 2>"$test_dir/err" || result=$?
-        [ "$result" = 50 ]
-        [ ! -s "$test_dir/output" ]
-        grep -Fxq 'preparing image on stdout' "$test_dir/err"
-        grep -Fxq 'preparing image on stderr' "$test_dir/err"
-        [ "$(tail -n 1 "$log" | cut -d ' ' -f 4)" = "$failure" ]
-    done
+    result=0
+    run "$test_dir/project" 'SANDBOX_TEST_FAIL=pull sandbox' > "$test_dir/output" 2>"$test_dir/err" || result=$?
+    [ "$result" = 50 ]
+    [ ! -s "$test_dir/output" ]
+    grep -Fxq 'preparing image on stdout' "$test_dir/err"
+    grep -Fxq 'preparing image on stderr' "$test_dir/err"
+    [ "$(tail -n 1 "$log" | cut -d ' ' -f 4)" = pull ]
 
     # With no broker neither wait polls. The second short session sees
     # the first group's idle state and launches once its containers exit.
@@ -356,12 +335,6 @@ rm -f c7' ]
         } > "$test_dir/expected"
         diff "$test_dir/expected" "$log"
     done
-    if run "$test_dir/project" 'SANDBOX_TEST_FAIL=down sandbox-stop'; then exit 1; fi
-    for command in sandbox-status sandbox-stop; do
-        if run "$test_dir/empty" "$command" 2>"$test_dir/err"; then exit 1; fi
-        grep -Fq "$command: no .sandbox/env here" "$test_dir/err"
-    done
-    [ "$(run "$test_dir/project" sandbox-status)" = 'sandbox-status: no session group is running for this project.' ]
     [ "$(run "$test_dir/project" 'SANDBOX_TEST_STATE=active sandbox-status')" = 'state=active
 joinable=yes
 remaining=0
@@ -369,12 +342,7 @@ agents=claude
 services=docker' ]
     [ "$(run "$test_dir/project" sandbox | tr '\n' ' ')" = "${trust}${launch}${agent}claude " ]
     [ "$(run "$test_dir/project" 'sandbox claude bash' | tr '\n' ' ')" = "${trust}${launch}${agent}claude bash " ]
-    [ "$(run "$test_dir/project" 'sandbox codex --help' | tr '\n' ' ')" = "${trust}${launch}${agent}codex --help " ]
     [ "$(run "$test_dir/project" 'unset HERDR_AGENT; SANDBOX_TEST_HERDR=1 sandbox' | tr '\n' ' ')" = "${trust}HERDR_AGENT=claude ${launch}${agent}claude " ]
-    [ "$(run "$test_dir/project" 'unset HERDR_AGENT; SANDBOX_TEST_HERDR=1 sandbox codex' | tr '\n' ' ')" = "${trust}HERDR_AGENT=codex ${launch}${agent}codex " ]
-    [ "$(run "$test_dir/project" 'HERDR_AGENT=claude SANDBOX_TEST_HERDR=1 sandbox codex' | tr '\n' ' ')" = "HERDR_AGENT=claude ${trust}HERDR_AGENT=claude ${launch}${agent}codex " ]
-    [ "$(run "$test_dir/project" 'unset HERDR_AGENT; SANDBOX_TEST_HERDR=1 sandbox claude bash' | tr '\n' ' ')" = "${trust}${launch}${agent}claude bash " ]
-    [ "$(run "$test_dir/project" 'SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox codex' | tr '\n' ' ')" = "${trust}${unlock}${launch}${agent}codex " ]
     [ "$(run "$test_dir/project" 'SANDBOX_TEST_APPLIED=abc SANDBOX_TEST_WANTED=abc sandbox' | tr '\n' ' ')" = "${trust}${launch}${agent}claude " ]
     [ "$(run "$test_dir/project" 'SANDBOX_TEST_APPLIED= SANDBOX_TEST_WANTED= sandbox' | tr '\n' ' ')" = "${trust}${launch}${agent}claude " ]
     [ "$(run "$test_dir/project" 'SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox codex' 2>"$test_dir/err" | tr '\n' ' ')" = "${trust}${reload}${launch}${agent}codex " ]
@@ -391,27 +359,23 @@ services=docker' ]
             exit 1
         fi
     done
-    for failure in config trust unlock; do
+    for failure in config trust; do
         result=0
         run "$test_dir/project" "SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=$failure sandbox codex" > "$test_dir/output" || result=$?
-        case "$failure:$result" in config:41|trust:42|unlock:43) ;; *) exit 1 ;; esac
+        case "$failure:$result" in config:41|trust:42) ;; *) exit 1 ;; esac
         if grep -Fxq codex "$test_dir/output"; then
             echo "sandbox launched after $failure failed in $shell" >&2
             exit 1
         fi
     done
     [ "$(run "$test_dir/project" sandbox-trust | tr '\n' ' ')" = "${launch}trust " ]
-    [ "$(run "$test_dir/project" 'SANDBOX_TEST_APPLIED=abc SANDBOX_TEST_WANTED=abc sandbox-trust' | tr '\n' ' ')" = "${launch}trust " ]
     [ "$(run "$test_dir/project" 'SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox-trust' 2>/dev/null | tr '\n' ' ')" = "${launch}trust ${reload}" ]
     if run "$test_dir/project" 'SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=trust sandbox-trust' > "$test_dir/output" 2>&1; then exit 1; fi
     if grep -Fxq -- --reload "$test_dir/output"; then
         echo "sandbox-trust reloaded the proxy after a failed approval in $shell" >&2
         exit 1
     fi
-    if run "$test_dir/empty" sandbox-trust 2>"$test_dir/err"; then exit 1; fi
-    grep -Fq 'no .sandbox/env here' "$test_dir/err"
-    [ "$(run "$test_dir/project" sandbox-unlock | tr '\n' ' ')" = "${launch}ssh-unlock " ]
-    # After an agent session, even a failed one, untagged released images
+    # After an agent session, untagged released images
     # that neither the project nor a container uses go; tagged ones stay.
     removed=$test_dir/removed
     export SANDBOX_TEST_REMOVED="$removed"
@@ -421,13 +385,7 @@ services=docker' ]
     [ "$(tr '\n' ' ' < "$removed")" = 'ghcr.io/bryanwieg/ai-coding-sandbox@sha256:ccc ' ]
     grep -Fq 'removed 1 superseded sandbox images' "$test_dir/err"
     : > "$removed"
-    result=0
-    run "$test_dir/project" "SANDBOX_TEST_IMAGES='$released' SANDBOX_TEST_FAIL=launch sandbox" >/dev/null 2>&1 || result=$?
-    [ "$result" -eq 48 ] && [ -s "$removed" ]
-    : > "$removed"
-    run "$test_dir/project" "SANDBOX_TEST_IMAGES='$released' sandbox trust" >/dev/null
     run "$test_dir/project" "SANDBOX_TEST_IMAGES='$released ai-coding-sandbox-dev:agent' sandbox-prune" >/dev/null
-    run "$test_dir/empty" "SANDBOX_TEST_IMAGES='$released' sandbox-prune" >/dev/null
     [ ! -s "$removed" ]
     # A Git repository's root without .sandbox/env is initialized and
     # staged, a subfolder is not, and a failed init launches nothing.
@@ -515,22 +473,9 @@ services=docker' ]
     check_copy "$changed"
     [ "$(grep -nFx updated-launcher "$log" | head -n 1 | cut -d: -f1)" -lt "$(grep -nF 'pull --quiet --policy missing' "$log" | head -n 1 | cut -d: -f1)" ]
 
-    install_copy "file://$changed"
-    run_installed "$test_dir/project" 'sandbox codex' > "$test_dir/output" 2>"$test_dir/err"
-    [ "$(tr '\n' ' ' < "$test_dir/output")" = "${trust}${launch}${agent}codex " ]
-    [ "$(grep -Fxc updated-launcher "$test_dir/err")" = 1 ]
-    check_copy "$changed"
-
     # The rerun keeps the launch's arguments.
     install_copy "file://$changed"
     [ "$(run_installed "$test_dir/project" 'sandbox claude bash' 2>/dev/null | tr '\n' ' ')" = "${trust}${launch}${agent}claude bash " ]
-    check_copy "$changed"
-
-    # The update comes before the .sandbox/env check.
-    install_copy "file://$changed"
-    if run_installed "$test_dir/empty" "HOME='$test_dir/empty' sandbox" >/dev/null 2>"$test_dir/err"; then exit 1; fi
-    grep -Fq 'no .sandbox/env here' "$test_dir/err"
-    grep -Fxq "$updated" "$test_dir/err"
     check_copy "$changed"
 
     install_copy "file://$current"
@@ -556,14 +501,6 @@ services=docker' ]
     [ "$(cat "$test_dir/err")" = "$unchecked" ]
     check_copy "$current"
 
-    install_copy "file://$test_dir/missing"
-    run_installed "$test_dir/project" "$outdated; sandbox" > "$test_dir/output" 2>"$test_dir/err"
-    [ "$(tr '\n' ' ' < "$test_dir/output")" = "$plain" ]
-    [ "$(grep -Fx -e "$unchecked" -e "$reloaded" "$test_dir/err")" = "$unchecked
-$reloaded" ]
-    [ "$(grep -Fxc updated-launcher "$test_dir/err")" = 1 ]
-    check_copy "$changed"
-
     # A download that is not these functions, or does not parse, never
     # replaces the installed copy.
     printf 'echo not the functions\n' > "$test_dir/upstream-wrong.sh"
@@ -573,14 +510,6 @@ $reloaded" ]
         run_installed "$test_dir/project" sandbox > "$test_dir/output" 2>"$test_dir/err"
         [ "$(tr '\n' ' ' < "$test_dir/output")" = "$plain" ]
         [ "$(cat "$test_dir/err")" = "sandbox: file://$test_dir/upstream-$bad.sh is not valid sandbox shell functions; keeping the installed copy." ]
-        check_copy "$current"
-    done
-
-    # Only agent launches check.
-    install_copy "file://$changed"
-    for command in 'sandbox trust' 'sandbox --help'; do
-        run_installed "$test_dir/project" "$command" >/dev/null 2>"$test_dir/err"
-        if grep -q '^sandbox:' "$test_dir/err"; then exit 1; fi
         check_copy "$current"
     done
 

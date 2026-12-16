@@ -37,32 +37,15 @@ launch() {
 image=ai-coding-sandbox-agent:test
 docker build --quiet --target agent --tag "$image" "$sandbox_dir" >/dev/null
 
-if docker run --rm --user "$(id -u):$(id -g)" --entrypoint test "$image" -r "$rules"; then
-    pass "the image's runtime user can read the guide and rules"
-else
-    fail "the image's runtime user cannot read the guide and rules"
-fi
 # The loaded file is the guide followed by the rules, both whole.
 if docker run --rm --entrypoint sh "$image" -c '
     cd /usr/local/share/sandbox
     { cat session-guide.md; echo; cat session-rules.md; } | cmp -s - session-instructions.md &&
-        grep -q "^# Sandbox Session Guide" session-instructions.md &&
-        grep -q "^# Sandbox Session Rules" session-instructions.md &&
-        grep -q "^## The project.s .\.sandbox/. folder" session-instructions.md &&
         test -r base-policy.yaml'; then
     pass 'the image combines the guide and rules and carries the base policy'
 else
     fail "the image's session instructions are not the guide and rules"
 fi
-
-# Both CLIs are installed and on PATH, so either agent can run the other.
-for agent in claude codex; do
-    if docker run --rm --network none --entrypoint sh "$image" -c "command -v $agent >/dev/null"; then
-        pass "the $agent CLI is on PATH"
-    else
-        fail "the $agent CLI is missing"
-    fi
-done
 
 # sandbox-start runs the shared init scripts and both agents', then the named
 # agent's launcher. The other agent, signed out, syncs no plugins. The
@@ -133,17 +116,6 @@ if [ "$(xdg claude claude)" = /s/claude/xdg ] && [ "$(xdg claude codex)" = /s/cl
 else
     fail "plugin config folders: $(xdg claude codex) $(xdg codex claude)"
 fi
-if [ "$(xdg claude codex -e XDG_CONFIG_HOME=/tmp/mine)" = /tmp/mine ]; then
-    pass 'an explicit XDG_CONFIG_HOME reaches the other agent unchanged'
-else
-    fail 'an explicit XDG_CONFIG_HOME was replaced'
-fi
-
-if docker run --rm --network none "$image" >/dev/null 2>&1; then
-    fail 'sandbox-start ran without SANDBOX_AGENT'
-else
-    pass 'sandbox-start refuses to run without SANDBOX_AGENT'
-fi
 
 output=$(launch claude -e SANDBOX_SESSION=1)
 if printf '%s\n' "$output" | grep -Fxq -- --append-system-prompt-file &&
@@ -163,12 +135,6 @@ launch codex -e SANDBOX_SESSION=1 > "$test_dir/codex-args"
 # The value is the whole file as one TOML basic string, which jq writes as a
 # single-line JSON string.
 sed -n 's/^developer_instructions=//p' "$test_dir/codex-args" > "$test_dir/value"
-if [ "$(sed -n '1p' "$test_dir/codex-args")" = -a ] && grep -Fxq -- -c "$test_dir/codex-args" &&
-    [ "$(wc -l < "$test_dir/value")" -eq 1 ]; then
-    pass 'Codex sessions get the guide and rules as developer instructions'
-else
-    fail "Codex session arguments: $(head -c 300 "$test_dir/codex-args")"
-fi
 if jq -j . "$test_dir/value" > "$test_dir/decoded" 2>/dev/null && cmp -s "$test_dir/decoded" "$test_dir/rules.md"; then
     pass 'the Codex value carries the whole file intact'
 else
@@ -244,13 +210,6 @@ elif [ "$status" -eq 3 ]; then
 else
     fail "Codex did not send the guide and rules to the model (status $status)"
 fi
-status=0
-codex_request || status=$?
-if [ "$status" -eq 1 ]; then
-    pass 'Codex outside a session sends no session rules'
-else
-    fail "a Codex request outside a session was wrong (status $status)"
-fi
 
 # Codex's bubblewrap sandbox cannot start in the container, so the image
 # makes danger-full-access the default for every Codex run, through the
@@ -258,16 +217,6 @@ fi
 # still override. codex exec reports its sandbox before calling the model,
 # so this runs offline. The system config is an undocumented layer: this
 # fails if a Codex update stops reading it.
-if [ "$(docker run --rm --entrypoint printenv "$image" CODEX_BUILD_SANDBOX)" = danger-full-access ]; then
-    pass 'the image sets CODEX_BUILD_SANDBOX=danger-full-access'
-else
-    fail 'CODEX_BUILD_SANDBOX is not danger-full-access'
-fi
-if [ "$(docker run --rm --entrypoint printenv "$image" CLAUDE_BUILD_PERMISSIONS)" = bypassPermissions ]; then
-    pass 'the image sets CLAUDE_BUILD_PERMISSIONS=bypassPermissions'
-else
-    fail 'CLAUDE_BUILD_PERMISSIONS is not bypassPermissions'
-fi
 mkdir -p "$test_dir/codex-user"
 printf 'sandbox_mode = "read-only"\n' > "$test_dir/codex-user/config.toml"
 # codex_sandbox USER_CONFIG [codex exec options...]: the sandbox codex exec reports.

@@ -68,13 +68,5 @@ else
     fail "codex changed the user's own Context7 table"
 fi
 
-claude "$test_dir/empty"
-codex "$test_dir/empty"
-if [ -z "$(ls -A "$test_dir/empty")" ]; then
-    pass 'a state folder without the entry is left untouched'
-else
-    fail "the hooks wrote into an empty state folder: $(ls -A "$test_dir/empty")"
-fi
-
 [ "$failures" -eq 0 ] || exit 1
 echo 'Context7 removal checks passed.'

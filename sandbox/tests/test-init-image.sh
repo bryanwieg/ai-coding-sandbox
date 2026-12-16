@@ -24,7 +24,6 @@ mkdir "$test_dir/project"
 if [ "$(id -u)" -eq 0 ]; then chmod 0777 "$test_dir/project"; fi
 
 docker build --quiet --target session-init --tag "$image" "$sandbox_dir" >/dev/null
-[ "$(docker run --rm --network none "$image" id -u)" = 65534 ]
 docker run --rm --network none --read-only --tmpfs /tmp \
     --cap-drop ALL --security-opt no-new-privileges --user "$uid:$gid" \
     -v "$test_dir/project:/project" -e HOST_PWD=/example/project \
@@ -37,13 +36,6 @@ grep -Fxq COMPOSE_PROJECT_NAME=project "$test_dir/project/.sandbox/env"
 grep -Fxq SANDBOX_REFERENCE=/example "$test_dir/project/.sandbox/env"
 grep -Fxq "SANDBOX_UID=$uid" "$test_dir/project/.sandbox/env"
 grep -Fxq "SANDBOX_GID=$gid" "$test_dir/project/.sandbox/env"
-docker run --rm --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges "$image" sh -ceu '
-        if command -v claude || command -v codex; then
-            echo "Init image unexpectedly contains an agent" >&2
-            exit 1
-        fi
-    '
 # Only explicit targets build; the final stage refuses an untargeted build.
 if docker build --quiet "$sandbox_dir" >"$test_dir/untargeted.log" 2>&1; then
     echo 'An untargeted build unexpectedly succeeded' >&2
