@@ -12,15 +12,27 @@ updates:
     multi-ecosystem-group: weekly-maintenance
 
   - package-ecosystem: npm
+    # Pyright, the Python language server in the image.
     directory: /sandbox
-    patterns: ["*"]
-    multi-ecosystem-group: weekly-maintenance
+    schedule:
+      interval: daily
+      time: "09:00"
+      timezone: America/Los_Angeles
+    cooldown:
+      exclude:
+        - pyright
 
   - package-ecosystem: gomod
-    # The module that pins gopls for the image.
+    # The module that pins gopls for the image. gopls follows Go, so it
+    # updates as fast as the golang image does.
     directory: /sandbox/gopls
-    patterns: ["*"]
-    multi-ecosystem-group: weekly-maintenance
+    schedule:
+      interval: daily
+      time: "09:00"
+      timezone: America/Los_Angeles
+    cooldown:
+      exclude:
+        - golang.org/x/tools/gopls
 
   - package-ecosystem: npm
     directory: /sandbox/codex
@@ -45,9 +57,26 @@ updates:
 
   - package-ecosystem: docker
     # Includes the golang image supplying Go (its full version tag and digest).
+    # Daily, and without the default 3-day cooldown for the images that supply
+    # the toolchains, the egress proxy and the session daemon, so a fix
+    # reaches the image within a day. The one group keeps it to one pull
+    # request per run. Alpine and socat keep the default cooldown.
     directory: /sandbox
-    patterns: ["*"]
-    multi-ecosystem-group: weekly-maintenance
+    schedule:
+      interval: daily
+      time: "09:00"
+      timezone: America/Los_Angeles
+    groups:
+      images:
+        patterns: ["*"]
+    cooldown:
+      exclude:
+        - golang
+        - node
+        - python
+        - dotnet/sdk
+        - docker
+        - ubuntu/squid
 
   - package-ecosystem: docker-compose
     directory: /sandbox
