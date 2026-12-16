@@ -59,6 +59,7 @@ jobs:
           sh sandbox/tests/test-claude-settings.sh
           sh sandbox/tests/test-remove-context7.sh
           sh sandbox/tests/test-github-check.sh
+          sh sandbox/tests/test-docker-client.sh
           [ -x /usr/sbin/sshd ] || sudo apt-get install -y -qq --no-install-recommends openssh-server
           sh sandbox/tests/test-ssh-hostkey.sh
           sh sandbox/tests/test-pin-session-images.sh
