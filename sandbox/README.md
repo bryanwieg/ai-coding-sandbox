@@ -1090,8 +1090,12 @@ what you changed, and ShellCheck on changed scripts:
 
 ```sh
 sandbox/bin/check-sandbox
-sh sandbox/tests/test-session-init.sh    # and the other tests in sandbox/tests/
+python3 -m pytest sandbox/tests -m 'not docker'      # the host tests
+python3 -m pytest sandbox/tests/test_session_init.py # a test module that uses Docker
 ```
+
+The tests need pytest and pytest-timeout; the agent image has both. Tests
+that drive Docker carry the `docker` marker.
 
 In a sandbox session the session daemon is rootless, so containers see your
 files as root's. Tests that check file owners skip those checks there and say
@@ -1122,7 +1126,7 @@ sandbox/bin/audit-sandbox --no-docker   # without the daemon and forwarder
 
 The unprivileged rootless daemon does not start on GitHub's Ubuntu runners,
 so CI runs `audit-sandbox --no-docker` and skips
-`tests/test-session-daemon.sh` and `tests/test-session-forwarder.sh`. Run
+`tests/test_session_daemon.py` and `tests/test_session_forwarder.py`. Run
 those and the full audit locally after changing the daemon, the forwarder, the
 Docker client hook or the Compose file. Pull requests also build and
 smoke-test the agent image (`sandbox-image.yml`).

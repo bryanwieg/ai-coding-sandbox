@@ -1,0 +1,121 @@
+#!/bin/sh
+# Stands in for docker in the shell function tests: prints its arguments, one
+# per line, logs each call to SANDBOX_TEST_LOG, and answers the calls the
+# functions make from the SANDBOX_TEST_* variables test_shell_functions.py sets.
+log=$SANDBOX_TEST_LOG
+printf '%s\n' "$*" >> "$log"
+# Hold Compose during startup, or its first stop during cleanup, so the
+# test can kill the launcher at that point. The watcher releases the stub.
+case "${SANDBOX_TEST_INTERRUPT:-}:$*" in
+    startup:*' --label '*|cleanup:'stop -t 15 c7')
+        if [ "$(grep -Fxc "$*" "$log")" = 1 ]; then
+            for _ in $(seq 100); do
+                grep -Fxq 'rm -f c7' "$log" && exit 0
+                sleep 0.1
+            done
+            exit 52
+        fi
+        ;;
+esac
+case "$*" in
+    *' pull --quiet --policy missing --include-deps --ignore-buildable '*|*' build --quiet --with-dependencies '*)
+        echo "preparing image on stdout"
+        echo "preparing image on stderr" >&2
+        [ "${SANDBOX_TEST_FAIL:-}" != "$4" ] || exit 50
+        exit 0
+        ;;
+    *' exec -T lifecycle sandbox-lifecycle status')
+        # One scripted state per status call, then the default state.
+        state=$(sed -n "$(grep -Fxc "$*" "$log")p" "$SANDBOX_TEST_STATES")
+        case "${state:-${SANDBOX_TEST_STATE:-absent}}" in
+            active) printf 'state=active\njoinable=yes\nremaining=0\nagents=claude\nservices=docker\n' ;;
+            idle) printf 'state=idle\njoinable=no\nremaining=2\nagents=\nservices=docker\n' ;;
+            absent) exit 1 ;;
+        esac
+        exit 0
+        ;;
+    *' exec -T lifecycle sandbox-lifecycle stop') [ "${SANDBOX_TEST_STATE:-absent}" != absent ]; exit $? ;;
+    *' ps -q --status running lifecycle egress-proxy docker publish ssh-agent')
+        if [ "$(grep -Fxc "$*" "$log")" -le "${SANDBOX_TEST_RUNNING:-0}" ]; then printf 'c1\nc2\n'; fi
+        exit 0
+        ;;
+    *" ps --format {{.Service}} --status running lifecycle egress-proxy docker publish ssh-agent")
+        printf 'lifecycle\ndocker\n'; exit 0 ;;
+    *' --profile * ps -a -q') printf 'one-off\nexited\n'; exit 0 ;;
+    *' --profile * down --remove-orphans') exit 0 ;;
+    'ps -aq --filter label=ai-coding-sandbox.client='*)
+        # The first orphan lookup during Compose startup sees no container.
+        if [ "${SANDBOX_TEST_INTERRUPT:-}" = startup ] && [ "$(grep -Fxc "$*" "$log")" = 1 ]; then exit 0; fi
+        printf '%s\n' "${SANDBOX_TEST_LEFT:-}"
+        exit 0 ;;
+    'stop -t 15 '*|'rm -f '*) [ "${SANDBOX_TEST_FAIL:-}" != remove ]; exit $? ;;
+    'compose --env-file .sandbox/env config --services')
+        [ "${SANDBOX_TEST_FAIL:-}" != config ] || exit 41
+        printf 'claude\ncodex\n'
+        [ "${SANDBOX_TEST_SSH:-}" != 1 ] || printf 'ssh-agent\nssh-unlock\n'
+        exit 0
+        ;;
+    'compose --env-file .sandbox/env exec -T egress-proxy sandbox-proxy-config --reload')
+        printf '%s\n' "$@"
+        [ "${SANDBOX_TEST_FAIL:-}" != reload ] && [ "${SANDBOX_TEST_FAIL:-}" != restart ] || exit 46
+        exit 0
+        ;;
+    'compose --env-file .sandbox/env exec -T egress-proxy '*)
+        # SANDBOX_TEST_APPLIED, when set, is the running proxy's policy hash.
+        [ -n "${SANDBOX_TEST_APPLIED+set}" ] || exit 1
+        printf '%s\n' "$SANDBOX_TEST_APPLIED"
+        exit 0
+        ;;
+    'compose --env-file .sandbox/env config --images')
+        # SANDBOX_TEST_IMAGES, when set, is the project's image list.
+        # shellcheck disable=SC2086 # The list is split into one image per line.
+        [ -z "${SANDBOX_TEST_IMAGES:-}" ] || printf '%s\n' $SANDBOX_TEST_IMAGES
+        exit 0
+        ;;
+    'image inspect --format {{.Id}} '*)
+        shift 3
+        for ref in "$@"; do case "$ref" in *@*) printf '%s\n' "${ref#*@}" ;; esac; done
+        exit 0
+        ;;
+    'ps -aq') printf 'c1\n'; exit 0 ;;
+    'inspect --format {{.Image}} c1') printf 'sha256:bbb\n'; exit 0 ;;
+    'image ls --no-trunc --digests '*' ghcr.io/bryanwieg/ai-coding-sandbox')
+        printf '%s\n' 'sha256:aaa <none> sha256:aaa' 'sha256:bbb <none> sha256:bbb' \
+            'sha256:ccc <none> sha256:ccc' 'sha256:ddd agent-latest sha256:ddd'
+        exit 0
+        ;;
+    'run --rm --pull=always '*' sandbox-init-config')
+        # SANDBOX_TEST_INIT=1 writes what sandbox-init-config would.
+        printf '%s\n' "$@"
+        [ "${SANDBOX_TEST_INIT:-}" = 1 ] || exit 0
+        [ "${SANDBOX_TEST_FAIL:-}" != init ] || exit 49
+        mkdir -p .sandbox
+        printf 'env\nagent.env\n' > .sandbox/.gitignore
+        : > .sandbox/env
+        : > .sandbox/agent.env
+        : > .sandbox/egress-policy.yaml
+        exit 0
+        ;;
+    'image rm '*) printf '%s\n' "$3" >> "$SANDBOX_TEST_REMOVED"; exit 0 ;;
+    *' --entrypoint sandbox-policy trust hash /etc/squid/project-policy.yaml')
+        [ "${SANDBOX_TEST_FAIL:-}" != hash ] || exit 44
+        printf '%s\n' "${SANDBOX_TEST_WANTED:-}"
+        exit 0
+        ;;
+esac
+if [ "${SANDBOX_TEST_HERDR:-}" = 1 ] && [ "${HERDR_AGENT+x}" = x ]; then
+    printf 'HERDR_AGENT=%s\n' "$HERDR_AGENT"
+fi
+for argument in "$@"; do
+    case "$argument" in
+        ai-coding-sandbox.client=*)
+            [ -f "$TMPDIR/ai-coding-sandbox-watch.${argument#*=}" ] || exit 51
+            argument=ai-coding-sandbox.client=ID
+            ;;
+    esac
+    printf '%s\n' "$argument"
+done
+case "$*" in
+    *' trust --yes'|*' --rm trust') [ "${SANDBOX_TEST_FAIL:-}" != trust ] || exit 42 ;;
+    *' restart egress-proxy') [ "${SANDBOX_TEST_FAIL:-}" != restart ] || exit 45 ;;
+esac

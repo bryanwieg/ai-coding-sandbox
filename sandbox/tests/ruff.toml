@@ -1,0 +1,7 @@
+# Ruff settings for the sandbox's pytest suite; run `ruff check` and
+# `ruff format` from any folder. The test modules import the shared helpers
+# beside them as first-party modules.
+line-length = 88
+
+[lint.isort]
+known-first-party = ["conftest", "lifecycle", "session_daemon"]
