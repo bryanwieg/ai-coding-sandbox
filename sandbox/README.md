@@ -1036,11 +1036,11 @@ GitHub refuses attestations for private repositories owned by a user account,
 so the release skips them while this one is private and the pinned digests
 are the only check.
 
-Dependabot checks Codex and Claude Code daily. Its weekly
-maintenance group covers Docker images (including the SDK supplying
-PowerShell and the `golang` image supplying Go), Compose images,
-GitHub Actions, Pyright (`package.json`), gopls (the
-`sandbox/gopls` module)
+Dependabot checks daily for Codex, Claude Code, Pyright (`package.json`),
+gopls (the `sandbox/gopls` module) and the Docker images (including the SDK
+supplying PowerShell and the `golang` image supplying Go). These skip
+Dependabot's default 3-day cooldown, except Alpine and socat. Its weekly
+maintenance group covers Compose images, GitHub Actions
 and Python tools (`requirements.in`, with every dependency locked by hash in
 the `pip-compile` output `requirements.txt`). Dependency installs use independent build stages
 so an update can reuse the other installs. Scheduled builds bypass the cache
