@@ -6,7 +6,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:87de5cc6cb291ce3ce
 
 # Dependabot tracks this source by its full version tag and digest; only the
 # Go distribution under /usr/local/go reaches the agent images.
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-upstream
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-upstream
 
 FROM go-upstream AS lifecycle-build
 COPY lifecycle/ /src/
