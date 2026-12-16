@@ -9,13 +9,18 @@ check_dir=$(mktemp -d)
 trap 'rm -rf "$check_dir"' EXIT HUP INT TERM
 mkdir -p "$check_dir/src/project"
 
-# Every session service is read-only with all capabilities dropped, adds only
-# its documented ones, and keeps no-new-privileges except the daemon, which
-# has only the rootless daemon's exceptions. Only the proxy reaches the uplink,
-# the daemon alone joins its own network (internal unless direct egress is
-# chosen), only the forwarder publishes ports, key files reach only the ssh services, and agents get the
-# reference root and .sandbox read-only, with only the project and the two
-# agents' state volumes writable. Released images come from GHCR, never a build.
+# Guards the rows of CONVENTIONS.md, each named by its id.
+# services-locked-down: every session service is read-only with all
+# capabilities dropped, adds only its documented ones, is never privileged or on
+# the host network, mounts no Docker socket, and keeps no-new-privileges except
+# the daemon, which has only the rootless daemon's exceptions.
+# single-uplink: only the proxy reaches the uplink, the daemon alone joins its
+# own network (internal unless direct egress is chosen), and only the forwarder
+# publishes ports.
+# keys-only-ssh: key files reach only the ssh services, read-only.
+# agent-writable-paths: agents get the reference root and .sandbox read-only,
+# with only the project, the two agents' state volumes and the cache writable.
+# released-images-only: released images come from GHCR, never a build.
 session_file="$root_dir/compose.session.yaml"
 dev_file="$root_dir/compose.dev.yaml"
 check_project=sandbox-check
