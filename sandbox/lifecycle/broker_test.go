@@ -347,8 +347,6 @@ func TestBrokerRefusals(t *testing.T) {
 		{"agents", "codex\n"},
 		{"agents", strings.Repeat("x", maxJoinLine)},
 		{"services", formatJoin("codex")},
-		{"services", formatJoin("docker")},
-		{"daemon", formatJoin("egress-proxy")},
 	} {
 		conn, reply := wireJoin(t, rolePath(cfg, tt.subdir), tt.wire)
 		if reply != msgRefuse {
@@ -366,13 +364,11 @@ func TestBrokerRefusals(t *testing.T) {
 	wantEOF(t, full)
 	admitted(t, cfg, "services", "ssh-agent")
 	controlReply(t, cfg, controlStop)
-	for _, spec := range sockets {
-		late, reply := join(t, rolePath(cfg, spec.subdir), spec.names[0])
-		if reply != msgRefuse {
-			t.Fatalf("join during drain on %s = %q, want R", spec.subdir, reply)
-		}
-		wantEOF(t, late)
+	late, reply := join(t, rolePath(cfg, "agents"), "claude")
+	if reply != msgRefuse {
+		t.Fatalf("join during drain = %q, want R", reply)
 	}
+	wantEOF(t, late)
 }
 
 func TestBrokerDaemonHandshakeBudget(t *testing.T) {

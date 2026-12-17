@@ -1,0 +1,7 @@
+#!/bin/sh
+# Records its arguments and stdin, then answers with the HTTP status in
+# GITHUB_TEST_STATUS; 000 imitates an unreachable proxy or host.
+printf '%s\n' "$*" > "$GITHUB_TEST_LOG.args"
+cat > "$GITHUB_TEST_LOG.stdin"
+printf '%s' "$GITHUB_TEST_STATUS"
+[ "$GITHUB_TEST_STATUS" != 000 ] || exit 7

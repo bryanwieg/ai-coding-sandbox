@@ -26,9 +26,11 @@ instructions; the development rules here do not apply to them.
   `curl` URL.
 - Keep startup lean. Keep exhaustive or environment-dependent verification in
   explicit check and audit commands rather than running it on every start.
-- Prefer small POSIX `sh` scripts and standard platform tools. Preserve strict
-  error handling, quote paths and arguments, and run ShellCheck for changed
-  shell scripts.
+- Use an existing tool or appropriate structure language (ie python) before
+  writing a shell script; write tests with pytest. Where shell is needed, keep
+  the script small and simple. Prefer stub shell scripts where possible.
+  Preserve strict error handling, quote paths and arguments, and run
+  ShellCheck for changed shell scripts.
 - Keep the root `README.md` as the concise entry point and put detailed
   operation, security, authentication and troubleshooting guidance in
   `sandbox/README.md`, updating each only when its contract changes. Update

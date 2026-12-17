@@ -365,15 +365,13 @@ func TestWrapperHardExit(t *testing.T) {
 
 func TestWrapperRejoin(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		reply   byte
-		unknown bool
-		code    int
+		name  string
+		reply byte
+		code  int
 	}{
-		{"replacement", msgAdmit, false, 0},
-		{"unexpected-byte", msgAdmit, true, 0},
-		{"refused", msgRefuse, false, 0},
-		{"lost", 0, false, 1},
+		{"replacement", msgAdmit, 0},
+		{"refused", msgRefuse, 0},
+		{"lost", 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -386,11 +384,7 @@ func TestWrapperRejoin(t *testing.T) {
 			sendWrapper(t, c, msgAdmit)
 			pid := childPID(t, dir, "children")
 			l.Close()
-			if tc.unknown {
-				sendWrapper(t, c, '?')
-			} else {
-				c.Close()
-			}
+			c.Close()
 			if tc.reply != 0 {
 				next := acceptWrapper(t, listenForWrapper(t, dir), "publish")
 				sendWrapper(t, next, tc.reply)

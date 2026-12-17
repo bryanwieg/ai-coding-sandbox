@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for docker in the installer test: logs created volumes to
+# $HOME/volumes; SANDBOX_TEST_NO_DOCKER makes it unreachable.
+[ -z "${SANDBOX_TEST_NO_DOCKER:-}" ] || exit 1
+case "$1 ${2:-}" in
+    'volume create') printf '%s\n' "$3" >> "$HOME/volumes" ;;
+esac

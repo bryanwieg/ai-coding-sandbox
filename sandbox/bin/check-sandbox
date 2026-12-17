@@ -67,6 +67,10 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         (if ([ (.volumes // [])[] | select(.target == "/keys") ] | length > 0)
          then ($name | test("^ssh-")) and all(.volumes[] | select(.target == "/keys"); .read_only == true)
          else true end) and
+        # Only the trust command writes the approval store; the proxy and the
+        # agents read it.
+        (if $name == "trust" then true
+         else all((.volumes // [])[] | select(.source == "trust"); .read_only == true) end) and
         # keys-only-ssh: the key folder, at any path, reaches only the ssh services.
         (if ($name | test("^ssh-")) then true
          else ([ (.volumes // [])[] | select(.source == $keys) ] | length == 0) end)) and

@@ -13,3 +13,6 @@
 /src/*
 !/src/.gitkeep
 /sandbox/tests/.tmp/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

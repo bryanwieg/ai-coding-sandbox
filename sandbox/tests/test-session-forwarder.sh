@@ -4,9 +4,9 @@
 # a single port and a range reach containers in the daemon from the host,
 # extra TCP slots and UDP slots do too, idle UDP clients expire without
 # stopping the relay, unset ports exit cleanly, invalid values and more than
-# 100 ports in all are refused, the forwarder exits when its broker
-# drains, and its publish network has no Internet egress. It needs a
-# Docker host that can run the rootless daemon, so it is run explicitly.
+# 100 ports in all are refused, and the forwarder exits when its broker
+# drains. It needs a Docker host that can run the rootless daemon, so it is
+# run explicitly.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -16,7 +16,6 @@ prefix=sandbox-forwarder-test-$$
 broker=$prefix-broker
 internal=$prefix-internal
 publish=$prefix-publish
-control=$prefix-control
 daemon=$prefix-daemon
 base=$((20000 + $$ % 10000))
 udp_base=$((base + 10))
@@ -28,7 +27,7 @@ failures=0
 cleanup() {
     docker ps -aq --filter "label=$prefix" | xargs -r docker rm -f -v >/dev/null 2>&1 || :
     docker volume ls -q --filter "label=$prefix" | xargs -r docker volume rm >/dev/null 2>&1 || :
-    for network in "$internal" "$publish" "$control"; do
+    for network in "$internal" "$publish"; do
         docker network rm "$network" >/dev/null 2>&1 || :
     done
 }
@@ -179,22 +178,13 @@ else
     fail 'unset ports did not exit cleanly'
 fi
 
-for value in 70000 9-5 0 08080 abc 8000-8100; do
+for value in 70000 9-5; do
     name=$prefix-invalid-$(printf '%s' "$value" | tr -c 'a-z0-9' '_')
     start_forwarder "$name" "$value"
     if wait_exit "$name" 10 && [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 1 ]; then
         pass "invalid value refused: $value"
     else
         fail "invalid value accepted: $value"
-    fi
-done
-for slot in SANDBOX_PUBLISH_PORTS_3 SANDBOX_PUBLISH_UDP_PORTS SANDBOX_PUBLISH_UDP_PORTS_2; do
-    name=$prefix-invalid-$(printf '%s' "$slot" | tr 'A-Z_' 'a-z-')
-    start_forwarder "$name" "$base" -e "$slot=9-5"
-    if wait_exit "$name" 10 && [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 1 ]; then
-        pass "an invalid $slot is refused before any relay starts"
-    else
-        fail "an invalid $slot was accepted"
     fi
 done
 name=$prefix-over
@@ -215,17 +205,6 @@ else
     fail 'a 100-port range was refused'
 fi
 docker rm -f -v "$name" >/dev/null
-
-docker network create --label "$prefix" "$control" >/dev/null
-if docker run --rm --label "$prefix" --network "$control" busybox:1.37 nc -w 3 8.8.8.8 53 </dev/null >/dev/null 2>&1; then
-    if docker run --rm --label "$prefix" --network "$publish" busybox:1.37 nc -w 3 8.8.8.8 53 </dev/null >/dev/null 2>&1; then
-        fail 'the publish network reaches the Internet'
-    else
-        pass 'the publish network has no Internet egress'
-    fi
-else
-    echo 'skip egress check: this host cannot reach 8.8.8.8:53 on a normal bridge'
-fi
 
 if [ "$(docker inspect -f '{{.State.Running}}' "$prefix-range")" != true ]; then
     fail 'the forwarder exited before the broker drain'

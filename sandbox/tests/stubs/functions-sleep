@@ -1,0 +1,5 @@
+#!/bin/sh
+# Skips the functions' one-second group poll delay, logging it; other
+# delays run the real sleep in SANDBOX_TEST_SLEEP.
+[ "$1" = 1 ] || exec "$SANDBOX_TEST_SLEEP" "$@"
+echo sleep >> "$SANDBOX_TEST_LOG"

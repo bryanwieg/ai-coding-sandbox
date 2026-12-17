@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for the claude and codex CLIs: records each call in
+# PLUGIN_TEST_CALLS, fails any call naming "two" when FAIL_TWO is set, and
+# fails the removals, as for an absent plugin.
+printf '%s\n' "$*" >> "$PLUGIN_TEST_CALLS"
+case "$*" in *two*) [ -z "${FAIL_TWO:-}" ] ;; *gone*) exit 1 ;; esac

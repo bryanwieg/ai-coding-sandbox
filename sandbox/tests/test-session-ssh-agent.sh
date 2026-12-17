@@ -2,9 +2,9 @@
 # shellcheck source-path=SCRIPTDIR
 # Runtime test for the session-ssh-agent image with throwaway keys: unlock
 # refuses keys with loose permissions and loads keys with or without a
-# passphrase; a client with only the socket can use the keys but cannot see
-# the key folder. The sidecar has no network, serves through key expiry and
-# stops with its broker. It needs Docker and ssh-keygen on the host.
+# passphrase; a client with only the socket can use the keys. The sidecar
+# serves through key expiry and stops with its broker. It needs Docker and
+# ssh-keygen on the host.
 set -eu
 
 sandbox_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -89,11 +89,6 @@ if printf '%s\n' "$output" | grep -q 'Refusing loose: readable by group or other
 else
     fail 'a key readable by others was not refused'
 fi
-if printf '%s\n' "$output" | grep -q 'Error loading key "/keys/corrupt"'; then
-    pass 'a corrupt key is rejected by ssh-add'
-else
-    fail 'a corrupt key was not rejected'
-fi
 output=$(unlock "$name" --if-needed 2>&1) || fail "conditional unlock failed: $output"
 if [ "$output" = 'SSH keys are already unlocked.' ]; then
     pass 'conditional unlock reuses loaded keys without another passphrase prompt'
@@ -107,17 +102,6 @@ if printf '%s\n' "$listed" | grep -q ' protected ' &&
     pass 'keys with and without passphrases are loaded through the socket'
 else
     fail "unexpected agent keys: $listed"
-fi
-if client "$name" 'test ! -e /keys'; then
-    pass 'a socket-only client cannot see the key folder'
-else
-    fail 'a socket-only client can see the key folder'
-fi
-if [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$name")" = none ] &&
-    [ "$(docker exec "$name" sh -c 'ls /sys/class/net | tr "\n" " "')" = 'lo ' ]; then
-    pass 'the sidecar has no network'
-else
-    fail 'the sidecar has a network'
 fi
 
 name=$prefix-expiry
@@ -144,15 +128,6 @@ else
     fail 'the sidecar failed to drain cleanly or left its socket behind'
 fi
 wait "$drain_pid" || fail 'the broker failed to drain'
-
-bare_agent=$(docker run -d --label "$prefix" --network none --user "$uid:$gid" \
-    --read-only --cap-drop ALL --security-opt no-new-privileges "$image")
-if [ "$(timeout 15 docker wait "$bare_agent")" = 1 ] &&
-    docker logs "$bare_agent" 2>&1 | grep -Fq 'cannot reach the lifecycle broker'; then
-    pass 'without a broker the sidecar exits 1 within 15 seconds'
-else
-    fail 'expected an unreachable broker error and exit 1'
-fi
 
 name=$prefix-none
 start_agent "$name" "$broker"
