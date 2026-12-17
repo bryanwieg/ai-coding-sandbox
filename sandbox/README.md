@@ -1046,7 +1046,7 @@ GitHub refuses attestations for private repositories owned by a user account,
 so the release skips them while this one is private and the pinned digests
 are the only check.
 
-Dependabot checks daily for Codex, Claude Code, Pyright (`package.json`),
+Dependabot checks daily for Codex, Pyright (`package.json`),
 gopls (the `sandbox/gopls` module) and the Docker images (including the SDK
 supplying PowerShell and the `golang` image supplying Go). These skip
 Dependabot's default 3-day cooldown, except Alpine and socat. Its weekly
@@ -1057,6 +1057,12 @@ so an update can reuse the other installs. Scheduled builds bypass the cache
 for the apt and apk installation
 stages, so packages such as the GitHub CLI receive updates even when no
 pinned image version changes.
+
+Claude Code follows npm's `stable` tag instead of its newest release:
+`claude-stable.yml` checks the tag daily and, when it moved, opens a pull
+request pinning it, dispatches the Sandbox image workflow on it, and merges
+and releases it once that passes. A pull request whose checks failed stays
+open for a person.
 
 Dependabot's pull requests merge themselves once the Sandbox image workflow
 passes (`dependabot-automerge.yml`). Any other pull request merges the same

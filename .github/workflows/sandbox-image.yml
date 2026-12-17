@@ -2,12 +2,15 @@ name: Sandbox image
 
 # Pull requests build, smoke-test, and audit the agent image with both
 # agents, and run the session image tests. Publishing is in release.yml instead.
+# claude-stable.yml dispatches it for its own pull requests, which start no
+# pull_request run; a dispatched run always checks the image.
 on:
   pull_request:
     paths:
       - "sandbox/**"
       - "install.sh"
       - ".github/workflows/**"
+  workflow_dispatch:
 
 concurrency:
   group: sandbox-image-${{ github.event.pull_request.number || github.ref }}
@@ -57,7 +60,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- | grep -q '^sandbox/'; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
+              git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- | grep -q '^sandbox/'; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"

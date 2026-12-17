@@ -33,12 +33,6 @@ resolved.
 
 ## CI and updates
 
-- [ ] **Claude Code release channel.**
-  The pin tracks npm `latest`, matching how Codex is tracked. npm also
-  publishes a `stable` channel.
-  *Resolution:* keep `latest` for parity, or switch to `stable` if
-  day-one releases cause churn.
-
 ## Images
 
 The untagged `latest` and `sha-*` tags of `ghcr.io/bryanwieg/ai-coding-sandbox`
