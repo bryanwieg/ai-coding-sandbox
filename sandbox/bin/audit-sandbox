@@ -171,7 +171,7 @@ for agent in claude codex; do
             ! sandbox-lifecycle status >/dev/null 2>&1 && echo lifecycle-socket-only
         grep -Eq "^[^ ]+ /run/sandbox-lifecycle [^ ]+ ro(,| )" /proc/mounts && echo lifecycle-read-only
         # /tmp is noexec; go test runs its binary from GOTMPDIR in the
-        # cache volume of the project. test-go.sh covers cgo and -race.
+        # cache volume of the project. tests/test_go.py covers cgo and -race.
         go_project=$(mktemp -d) && cd "$go_project" && go mod init audit.test/probe >/dev/null 2>&1 &&
             printf "package probe\n\nimport \"testing\"\n\nfunc TestCache(t *testing.T) {}\n" > probe_test.go &&
             go test . >/dev/null && test "$(go env GOTMPDIR)" = /cache/go/tmp && cd - >/dev/null && echo go-cache-volume
