@@ -26,7 +26,7 @@ resolved.
     its own keys. That is a nuisance rather than a key leak, and
     `sandbox-unlock` restores the keys.
   - `audit-sandbox` does not run an SSH-enabled session; the ssh-agent test
-    (`tests/test-session-ssh-agent.sh`) covers the sidecar on its own.
+    (`tests/test_session_ssh_agent.py`) covers the sidecar on its own.
 
   The agents' own login credentials cannot be hidden from the agent itself.
   Revoke them if a compromise is suspected.

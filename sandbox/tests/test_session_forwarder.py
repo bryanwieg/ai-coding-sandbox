@@ -20,7 +20,6 @@ from session_daemon import build as build_daemon
 
 pytestmark = [
     pytest.mark.docker,
-    pytest.mark.host_run_pending,
     pytest.mark.timeout(600),
 ]
 

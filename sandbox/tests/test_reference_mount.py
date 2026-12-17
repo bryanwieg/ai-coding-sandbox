@@ -14,7 +14,6 @@ from conftest import SANDBOX, docker, run
 
 pytestmark = [
     pytest.mark.docker,
-    pytest.mark.host_run_pending,
     pytest.mark.timeout(300),
 ]
 

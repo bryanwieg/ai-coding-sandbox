@@ -44,11 +44,6 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "docker: the test needs a Docker daemon")
-    config.addinivalue_line(
-        "markers",
-        "host_run_pending: a port of a shell test CI still runs, kept out of CI"
-        " until both have passed on a host",
-    )
 
 
 def run(args, **kwargs):
