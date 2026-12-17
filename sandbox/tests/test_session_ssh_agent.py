@@ -14,7 +14,6 @@ from lifecycle import Lifecycle, build
 
 pytestmark = [
     pytest.mark.docker,
-    pytest.mark.host_run_pending,
     pytest.mark.timeout(300),
 ]
 

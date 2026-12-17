@@ -29,13 +29,7 @@ jobs:
 
       - name: Session image tests
         run: |
-          sh sandbox/tests/test-init-image.sh
-          sh sandbox/tests/test-reference-mount.sh
-          sh sandbox/tests/test-session-init.sh
-          sh sandbox/tests/test-session-ssh-agent.sh
           python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
-          # The pytest ports of the shell tests above run beside them until
-          # both have passed on a host; the daemon and forwarder cannot run here.
           python3 -m pytest sandbox/tests -m docker \
               --ignore=sandbox/tests/test_session_daemon.py \
               --ignore=sandbox/tests/test_session_forwarder.py
