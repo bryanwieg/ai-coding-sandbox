@@ -341,12 +341,14 @@ def cache_hook(session, status, expected, *options):
     )
 
 
-def entry(path, day, kib=1):
-    """Create file PATH of KIB KiB, its folders inside the cache, all dated DAY."""
+def entry(base, name, day, kib=1):
+    """Create file NAME of KIB KiB below BASE, it and its folders below BASE
+    dated DAY."""
+    path = base / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x" * kib * 1024)
     for item in (path, *path.parents):
-        if item.name == "cache":
+        if item == base:
             break
         touch(item, day)
 
@@ -362,12 +364,12 @@ def aged_cache(session):
     )
     cache = session.cache
     for name in ("old-venv/bin/python", "old-file", "go/pkg/mod/x", "vscode/server/y"):
-        entry(cache / name, "2019-12-01")
-    entry(cache / "used/old", "2019-12-01")
-    entry(cache / "used/deep/new", "2020-01-05")
-    entry(cache / "recent", "2020-01-05")
+        entry(cache, name, "2019-12-01")
+    entry(cache, "used/old", "2019-12-01")
+    entry(cache, "used/deep/new", "2020-01-05")
+    entry(cache, "recent", "2020-01-05")
     outside = session.folder / "outside"
-    entry(outside / "keep", "2019-12-01")
+    entry(outside, "keep", "2019-12-01")
     (cache / "link").symlink_to(outside)
     os.utime(cache / "link", (0, 0), follow_symlinks=False)
     return cache
@@ -397,10 +399,10 @@ def test_cache_entries_age_out_with_the_scratchpad(session, aged_cache):
 
 
 def test_the_cap_removes_the_oldest_entries_first(session):
-    entry(session.cache / "oldest/a", "2020-01-01", 400)
-    entry(session.cache / "older", "2020-01-02", 400)
-    entry(session.cache / "newer/b", "2020-01-03", 400)
-    entry(session.cache / "go/c", "2019-01-01", 400)
+    entry(session.cache, "oldest/a", "2020-01-01", 400)
+    entry(session.cache, "older", "2020-01-02", 400)
+    entry(session.cache, "newer/b", "2020-01-03", 400)
+    entry(session.cache, "go/c", "2019-01-01", 400)
     cache_hook(
         session, 0, "oldest first: oldest, older", "-e", "SANDBOX_CACHE_MAX_MB=1"
     )
@@ -411,7 +413,7 @@ def test_the_cap_removes_the_oldest_entries_first(session):
 
 
 def test_the_image_caches_over_the_cap_warn(session):
-    entry(session.cache / "go/c", "2020-01-01", 1200)
+    entry(session.cache, "go/c", "2020-01-01", 1200)
     cache_hook(
         session, 0, "over SANDBOX_CACHE_MAX_MB=1", "-e", "SANDBOX_CACHE_MAX_MB=1"
     )
@@ -419,6 +421,6 @@ def test_the_image_caches_over_the_cap_warn(session):
 
 
 def test_an_invalid_cap_warns_and_removes_nothing(session):
-    entry(session.cache / "big", "2020-01-01", 1200)
+    entry(session.cache, "big", "2020-01-01", 1200)
     cache_hook(session, 0, "no cap applied", "-e", "SANDBOX_CACHE_MAX_MB=lots")
     assert (session.cache / "big").exists()
