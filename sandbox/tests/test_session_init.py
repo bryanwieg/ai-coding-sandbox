@@ -1,7 +1,7 @@
 """The session startup hooks in the agent base image, with stubbed agent,
 GitHub and ssh-add commands: .sandbox/env and SSH key refusals; egress policy
 and SSH warnings; logins only when signed out, and only prompting with a
-terminal; the scratchpad and its cleanup."""
+terminal; the scratchpad and its cleanup; the /cache cleanup."""
 
 import os
 import subprocess
@@ -56,7 +56,8 @@ class Session:
         self.trust = folder / "trust"
         self.stubs = folder / "stubs"
         self.scratch = self.project / ".ai-scratchpad"
-        for path in (self.sandbox, self.trust, self.stubs, folder / "keys"):
+        self.cache = folder / "cache"
+        for path in (self.sandbox, self.trust, self.stubs, self.cache, folder / "keys"):
             path.mkdir(parents=True)
         (self.sandbox / "env").touch(mode=0o600)
         for name, body in STUBS.items():
@@ -71,7 +72,7 @@ class Session:
             " -e SANDBOX_AGENT=codex -e PATH=/stubs:/usr/local/bin:/usr/bin:/bin"
             " -e SANDBOX_SESSION=1 -e SANDBOX_REFERENCE={reference_root}"
             " -e HOST_PWD={project_root} -e SANDBOX_SSH_KEY_DIR={keys}"
-            " {options} {image} sh {hook}",
+            " {options} {image} {hook}",
             label=self.label,
             user=f"{os.getuid()}:{os.getgid()}",
             mount=self.broker.mount("agents"),
@@ -331,3 +332,95 @@ def test_a_linked_scratchpad_is_left_alone(session):
     check(session, "07-scratchpad", 0, "not a plain folder")
     assert (outside / "keep").exists()
     assert not (outside / ".session-days").exists()
+
+
+def cache_hook(session, status, expected, *options):
+    """Run 08-cache with the session's cache folder as /cache."""
+    check(
+        session, "08-cache", status, expected, "-v", f"{session.cache}:/cache", *options
+    )
+
+
+def entry(base, name, day, kib=1):
+    """Create file NAME of KIB KiB below BASE, it and its folders below BASE
+    dated DAY."""
+    path = base / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * kib * 1024)
+    for item in (path, *path.parents):
+        if item == base:
+            break
+        touch(item, day)
+
+
+@pytest.fixture
+def aged_cache(session):
+    """Six earlier session days; cache entries older than the first, a
+    folder with one newer file, a link to a folder outside, and one newer
+    entry."""
+    session.scratch.mkdir()
+    (session.scratch / ".session-days").write_text(
+        "".join(f"2020-01-0{day}\n" for day in range(1, 7))
+    )
+    cache = session.cache
+    for name in ("old-venv/bin/python", "old-file", "go/pkg/mod/x", "vscode/server/y"):
+        entry(cache, name, "2019-12-01")
+    entry(cache, "used/old", "2019-12-01")
+    entry(cache, "used/deep/new", "2020-01-05")
+    entry(cache, "recent", "2020-01-05")
+    outside = session.folder / "outside"
+    entry(outside, "keep", "2019-12-01")
+    (cache / "link").symlink_to(outside)
+    os.utime(cache / "link", (0, 0), follow_symlinks=False)
+    return cache
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["-e", "SANDBOX_SESSION="], ["-e", "SANDBOX_SCRATCHPAD_DAYS=off"]],
+    ids=["outside-a-session", "cleanup-off"],
+)
+def test_old_cache_entries_stay_without_cleanup(session, aged_cache, options):
+    cache_hook(session, 0, "", *options)
+    assert (aged_cache / "old-venv").exists()
+
+
+def test_cache_entries_age_out_with_the_scratchpad(session, aged_cache):
+    # Today, recorded by 07-scratchpad, makes the seventh session day.
+    check(session, "07-scratchpad", 0, "")
+    cache_hook(session, 0, "")
+    for gone in ("old-venv", "old-file", "link"):
+        assert not os.path.lexists(aged_cache / gone), gone
+    # The image's caches, entries with a newer file anywhere, and a link's
+    # target stay.
+    for kept in ("go/pkg/mod/x", "vscode/server/y", "used/old", "recent"):
+        assert (aged_cache / kept).exists(), kept
+    assert (session.folder / "outside" / "keep").exists()
+
+
+def test_the_cap_removes_the_oldest_entries_first(session):
+    entry(session.cache, "oldest/a", "2020-01-01", 400)
+    entry(session.cache, "older", "2020-01-02", 400)
+    entry(session.cache, "newer/b", "2020-01-03", 400)
+    entry(session.cache, "go/c", "2019-01-01", 400)
+    cache_hook(
+        session, 0, "oldest first: oldest, older", "-e", "SANDBOX_CACHE_MAX_MB=1"
+    )
+    assert not (session.cache / "oldest").exists()
+    assert not (session.cache / "older").exists()
+    assert (session.cache / "newer/b").exists()
+    assert (session.cache / "go/c").exists()
+
+
+def test_the_image_caches_over_the_cap_warn(session):
+    entry(session.cache, "go/c", "2020-01-01", 1200)
+    cache_hook(
+        session, 0, "over SANDBOX_CACHE_MAX_MB=1", "-e", "SANDBOX_CACHE_MAX_MB=1"
+    )
+    assert (session.cache / "go/c").exists()
+
+
+def test_an_invalid_cap_warns_and_removes_nothing(session):
+    entry(session.cache, "big", "2020-01-01", 1200)
+    cache_hook(session, 0, "no cap applied", "-e", "SANDBOX_CACHE_MAX_MB=lots")
+    assert (session.cache / "big").exists()

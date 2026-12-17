@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Keep the project's persistent /cache volume from growing without bound;
+nothing else removes what agents leave in it. At each session start:
+
+- Delete the top-level entries in which nothing changed since the first of
+  the project's last SANDBOX_SCRATCHPAD_DAYS session days, the same age
+  07-scratchpad applies to .ai-scratchpad/ and from the session days it
+  records there ("off" keeps them).
+- Then, while the volume holds more than SANDBOX_CACHE_MAX_MB (default 3072;
+  "off" sets no cap), delete the remaining entries, least recently changed
+  first.
+
+The image's own caches (go, gopls, vscode) are never deleted. An entry's
+time is the newest change of anything inside it, so a virtual environment
+used but not changed ages out and is recreated when needed. Sessions of one
+project share the volume, so the cap can delete an entry another running
+session uses. Cleanup is best effort: it never stops the session start.
+"""
+
+import datetime
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+CACHE = Path("/cache")
+IMAGE_CACHES = {"go", "gopls", "vscode"}
+MB = 1024 * 1024
+
+
+def warn(message):
+    print(f"Warning: {message}", file=sys.stderr)
+
+
+def number(name, default):
+    """The positive number setting NAME holds, or None for off or invalid."""
+    value = os.environ.get(name) or default
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    if value != "off" and name != "SANDBOX_SCRATCHPAD_DAYS":
+        # 07-scratchpad already warns about an invalid number of days.
+        warn(f"{name} must be a number of MB or off, not {value}; no cap applied.")
+    return None
+
+
+def measure(path):
+    """(newest change time, disk usage in bytes) of PATH and everything in
+    it, without following links."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return 0.0, 0
+    newest, size = info.st_mtime, info.st_blocks * 512
+    if stat.S_ISDIR(info.st_mode):
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                try:
+                    info = os.lstat(os.path.join(root, name))
+                except OSError:
+                    continue
+                newest = max(newest, info.st_mtime)
+                size += info.st_blocks * 512
+    return newest, size
+
+
+def remove(path):
+    """Delete PATH; a link is removed, never followed. Read-only folders,
+    such as a Go module cache's, are made writable first."""
+
+    def writable_retry(function, failed, _error):
+        os.chmod(os.path.dirname(failed), 0o700)
+        function(failed)
+
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, onexc=writable_retry)
+    else:
+        path.unlink()
+
+
+def cutoff(days):
+    """The start of the first of the last DAYS session days as a timestamp,
+    or None until the project has that many."""
+    log = Path.cwd() / ".ai-scratchpad" / ".session-days"
+    # 07-scratchpad leaves a linked scratchpad alone; so does this.
+    if days is None or log.parent.is_symlink() or log.is_symlink():
+        return None
+    try:
+        recorded = log.read_text().split()
+    except OSError:
+        return None
+    if len(recorded) < days:
+        return None
+    return datetime.datetime.fromisoformat(recorded[-days]).timestamp()
+
+
+def clean():
+    if os.environ.get("SANDBOX_SESSION") != "1":
+        return
+    if not CACHE.is_dir() or not os.access(CACHE, os.W_OK):
+        return
+    entries = {
+        entry: measure(entry)
+        for entry in CACHE.iterdir()
+        if entry.name not in IMAGE_CACHES
+    }
+    oldest = cutoff(number("SANDBOX_SCRATCHPAD_DAYS", "7"))
+    if oldest is not None:
+        for entry, (newest, _) in list(entries.items()):
+            if newest <= oldest:
+                remove(entry)
+                del entries[entry]
+
+    limit = number("SANDBOX_CACHE_MAX_MB", "3072")
+    if limit is None:
+        return
+    total = measure(CACHE)[1]
+    removed = []
+    for entry, (_, size) in sorted(entries.items(), key=lambda item: item[1][0]):
+        if total <= limit * MB:
+            break
+        remove(entry)
+        total -= size
+        removed.append(entry.name)
+    if removed:
+        print(
+            f"Removed from /cache to keep it under {limit} MB, oldest first: "
+            + ", ".join(removed),
+            file=sys.stderr,
+        )
+    if total > limit * MB:
+        warn(
+            f"/cache holds {-(-total // MB)} MB, over SANDBOX_CACHE_MAX_MB={limit}, "
+            "in the image's own caches (go, gopls, vscode); "
+            "`go clean -cache -modcache` empties Go's."
+        )
+
+
+try:
+    clean()
+except OSError as error:
+    warn(f"/cache cleanup stopped: {error}")

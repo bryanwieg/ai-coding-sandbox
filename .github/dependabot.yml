@@ -34,6 +34,7 @@ updates:
       exclude:
         - golang.org/x/tools/gopls
 
+  # Claude Code follows npm's stable tag through claude-stable.yml instead.
   - package-ecosystem: npm
     directory: /sandbox/codex
     schedule:
@@ -43,17 +44,6 @@ updates:
     cooldown:
       exclude:
         - "@openai/codex"
-
-  - package-ecosystem: npm
-    directory: /sandbox/claude
-    # Dependabot allows at most one scheduled run a day.
-    schedule:
-      interval: daily
-      time: "14:00"
-      timezone: America/Chicago
-    cooldown:
-      exclude:
-        - "@anthropic-ai/claude-code"
 
   - package-ecosystem: docker
     # Includes the golang image supplying Go (its full version tag and digest).

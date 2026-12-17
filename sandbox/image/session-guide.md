@@ -50,7 +50,7 @@ last session ends.
 | Volume | Mounted at | Scope and lifetime |
 | --- | --- | --- |
 | Agent state | `~/.claude` and `~/.codex`, one volume each | Shared by all the user's projects and both agents; sign-ins, sessions, memory, settings, plugins, and the started agent's `gh` login (`GH_CONFIG_DIR`) |
-| `cache` | `/cache` | This project only, persists; Go's `GOPATH` and caches, VS Code's server, and other build caches |
+| `cache` | `/cache` | This project only, persists; Go's `GOPATH` and caches, VS Code's server, and other build caches; other entries age out and are capped (see Files) |
 | `trust` | `/run/sandbox-trust`, read-only | Approved policy hashes, written only by `trust` on the host |
 | `lifecycle` | `/run/sandbox-lifecycle`, read-only | The agent's socket to the broker, in a volume that persists with the project |
 | `docker-certs` | `/run/docker-certs`, read-only | The client certificate for the session daemon |
@@ -67,7 +67,12 @@ last session ends.
   other projects there can be read for context. Without a reference folder,
   it is an empty file.
 - `/tmp` is writable, `noexec`, and emptied whenever the container starts.
-  `/cache` is writable and allows executables. Everything else outside the
+  `/cache` is writable and allows executables. Each start deletes its
+  top-level entries in which nothing changed during the project's last
+  `SANDBOX_SCRATCHPAD_DAYS` session days, then, while it holds more than
+  `SANDBOX_CACHE_MAX_MB` (default 3072), the least recently changed ones;
+  `go`, `gopls` and `vscode` stay. Put each venv or tool in its own
+  top-level folder and expect to recreate it. Everything else outside the
   agents' state volumes is read-only, including the home directory.
 - `.ai-scratchpad/` in the project is the agents' own working folder for
   notes, plans, logs and scratch files that should outlast `/tmp`; it keeps
@@ -127,8 +132,8 @@ Environment variables and secrets for both agents and the commands they run,
 such as
 `GITHUB_PERSONAL_ACCESS_TOKEN` (for Claude's GitHub plugin, checked at each
 Claude start) or
-the session cleanup settings `SANDBOX_SCRATCHPAD_DAYS`, `SANDBOX_EXIT_CLEANUP`
-and `SANDBOX_EXIT_CURATE`, or `AI_CODEX` (`off` turns Codex off, for the
+the session cleanup settings `SANDBOX_SCRATCHPAD_DAYS`, `SANDBOX_CACHE_MAX_MB`,
+`SANDBOX_EXIT_CLEANUP` and `SANDBOX_EXIT_CURATE`, or `AI_CODEX` (`off` turns Codex off, for the
 agent and for phased-delivery), as
 literal `NAME=value` lines (no quotes, no `export`). Mode `0600`
 and ignored by Git. Use the variables it provides; do not read the file

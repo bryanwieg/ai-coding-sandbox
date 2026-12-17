@@ -1,0 +1,82 @@
+name: Claude Code stable
+
+# The image pins the Claude Code release npm tags `stable`, not the newest
+# one, so Dependabot does not track it. Daily, when the stable tag moved,
+# this opens a pull request pinning it, runs the Sandbox image checks on it,
+# and merges and releases it once they pass. Pull requests and pushes made
+# with GITHUB_TOKEN start no workflows, so this dispatches the checks and
+# waits for them, and dispatches the release after the merge, as
+# automerge.yml does. A pull request whose checks failed stays open for a
+# person; while its branch exists, later runs leave that version alone.
+on:
+  schedule:
+    # 14:00 in Chicago during standard time.
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: claude-stable
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pin the stable version, check it and merge it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MANIFEST: sandbox/claude/package.json
+          PACKAGE: "@anthropic-ai/claude-code"
+        run: |
+          set -euo pipefail
+
+          stable=$(npm view "$PACKAGE" dist-tags.stable)
+          pinned=$(jq -r --arg p "$PACKAGE" '.dependencies[$p]' "$MANIFEST")
+          if [[ "$stable" == "$pinned" ]]; then
+            echo "Claude Code $pinned is the stable version."
+            exit 0
+          fi
+          branch=claude-stable/$stable
+          if [[ -n "$(git ls-remote --heads origin "$branch")" ]]; then
+            echo "$branch exists; its pull request needs a person."
+            exit 0
+          fi
+
+          jq --arg p "$PACKAGE" --arg v "$stable" '.dependencies[$p] = $v' "$MANIFEST" > "$RUNNER_TEMP/package.json"
+          cp "$RUNNER_TEMP/package.json" "$MANIFEST"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898388+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -q -am "Pin Claude Code $stable, npm's stable release"
+          git push -q origin "$branch"
+          head=$(git rev-parse HEAD)
+          gh pr create --base main --head "$branch" \
+            --title "Pin Claude Code $stable, npm's stable release" \
+            --body "npm's \`stable\` tag moved from $pinned to $stable. Opened by \`claude-stable.yml\`, which merges it once the Sandbox image checks it dispatched pass."
+
+          gh workflow run sandbox-image.yml --ref "$branch"
+          run_id=
+          for _ in $(seq 30); do
+            sleep 10
+            run_id=$(gh run list --workflow sandbox-image.yml --branch "$branch" --event workflow_dispatch \
+              --json databaseId,headSha --jq "map(select(.headSha == \"$head\")) | first | .databaseId // empty")
+            [[ -z "$run_id" ]] || break
+          done
+          if [[ -z "$run_id" ]]; then
+            echo "The dispatched Sandbox image run did not appear." >&2
+            exit 1
+          fi
+          gh run watch "$run_id" --exit-status --interval 60 > /dev/null
+
+          # --match-head-commit refuses the merge if a commit was pushed
+          # after the checks ran.
+          gh pr merge "$branch" --squash --delete-branch --match-head-commit "$head"
+          gh workflow run release.yml --ref main
