@@ -383,10 +383,19 @@ container goes:
   project's last `SANDBOX_SCRATCHPAD_DAYS` session days (default 7). Only
   days with a session count, so time away from a project does not age its
   notes. Plans in `.ai-scratchpad/plans/` and to-do lists never age out.
+- Each start also cleans the project's `/cache` volume. It deletes top-level
+  entries in which nothing changed during the same last
+  `SANDBOX_SCRATCHPAD_DAYS` session days, then, while the volume holds more
+  than `SANDBOX_CACHE_MAX_MB` (default 3072), the least recently changed
+  ones, naming what it removed. The image's own caches (`go`, `gopls`,
+  `vscode`) are never deleted; when they alone exceed the cap, the start
+  warns. Sessions of a project share the volume, so the cap can delete an
+  entry another running session uses.
 
 Set these in `.sandbox/agent.env`: `SANDBOX_EXIT_CLEANUP=off` skips both exit
 steps, `SANDBOX_EXIT_CURATE=off` only the tidy-up, and
-`SANDBOX_SCRATCHPAD_DAYS=off` keeps scratchpad entries indefinitely.
+`SANDBOX_SCRATCHPAD_DAYS=off` keeps scratchpad and `/cache` entries from
+aging out, and `SANDBOX_CACHE_MAX_MB` sets the `/cache` cap in MB (`off` for none).
 
 ## Files and mounts
 
@@ -398,6 +407,7 @@ steps, `SANDBOX_EXIT_CURATE=off` only the tidy-up, and
 | `.ai-scratchpad/` in the project | Writable agent scratch space, ignored by Git; tidied by the agent at exit, and entries untouched for the project's last `SANDBOX_SCRATCHPAD_DAYS` session days (default 7, `off` keeps them) are deleted at start, except plans in `plans/` and to-do lists (`todo*`) |
 | `~/.claude` and `~/.codex`, the agents' state volumes | Writable, shared by all projects |
 | `/tmp` | Writable, emptied whenever the container starts |
+| `/cache` | Writable, the project's `cache` volume; at start, entries other than `go`, `gopls` and `vscode` age out like the scratchpad's and are capped at `SANDBOX_CACHE_MAX_MB` (default 3072) |
 | `~/.ssh` | `.sandbox/ssh`, read-only |
 
 Everything else, including the root filesystem, `/run` and the home
