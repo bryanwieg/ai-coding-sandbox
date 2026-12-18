@@ -8,6 +8,3 @@ codex-security@openai-curated-remote
 mattpocock-skills@openai-curated-remote
 marketplace bryanwieg/ai-coding-plugins
 phased-delivery@ai-coding-plugins
-# No longer shipped; removed from state volumes that still have it.
-remove ponytail@ponytail
-remove marketplace ponytail

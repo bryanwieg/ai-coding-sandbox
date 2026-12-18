@@ -65,18 +65,6 @@ for exposed_root in "$host_pwd" "$reference"; do
             ;;
     esac
 done
-# The retired run-sandbox launcher kept keys in the workspace's ssh-keys/ and
-# hid it from agents; sessions do not, so private keys there must move. A
-# leftover .gitkeep and public keys are harmless.
-for exposed_root in "$project" /reference; do
-    if [ -d "$exposed_root/ssh-keys" ]; then
-        exposed=$(find "$exposed_root/ssh-keys" -mindepth 1 ! -name .gitkeep ! -name '*.pub' -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')
-        if [ -n "$exposed" ]; then
-            refuse "$exposed_root/ssh-keys holds files that this session could read: $exposed" \
-                'Move the private keys to ~/.config/ai-coding-sandbox/ssh-keys (or SANDBOX_SSH_KEY_DIR).'
-        fi
-    fi
-done
 
 policy=$project/.sandbox/egress-policy.yaml
 if [ -f "$policy" ]; then

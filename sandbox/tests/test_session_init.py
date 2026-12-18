@@ -171,18 +171,6 @@ def test_an_ssh_key_folder_inside_the_workspace_is_refused(session, where):
     check(session, "00-session", 1, "inside the project or reference root", *options)
 
 
-def test_private_keys_in_the_workspace_ssh_keys_folder_are_refused(session):
-    keys = session.reference / "ssh-keys"
-    keys.mkdir()
-    for name in (".gitkeep", "id_ed25519.pub", "id_ed25519"):
-        (keys / name).touch()
-    status, output = session.hook("00-session")
-    assert status == 1, output
-    assert any(
-        line.endswith("could read: id_ed25519 ") for line in output.splitlines()
-    ), output
-
-
 @pytest.mark.parametrize(
     ("policy", "approved", "expected"),
     [

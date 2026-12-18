@@ -303,17 +303,12 @@ COPY codex/plugins.txt /usr/local/share/codex/plugins.txt
 # records, so every unused UID and GID from 500 to 65533 is named agent with
 # its home: attach finds the links, and OpenSSH finds ~/.ssh.
 # These are name lookups only; sessions replace them with the entrypoint's.
-# /home/claude and /home/codex, the homes of the former per-agent images,
-# point here, so absolute paths saved in existing state volumes (such as
-# installed plugins) still resolve.
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000
 RUN groupmod --gid "${AGENT_GID}" --new-name agent node \
     && usermod --uid "${AGENT_UID}" --login agent --home /home/agent --shell /bin/bash --move-home node \
     && ln -s /cache/vscode/server /home/agent/.vscode-server \
     && ln -s /cache/vscode/remote-containers /home/agent/.vscode-remote-containers \
-    && ln -s /home/agent /home/claude \
-    && ln -s /home/agent /home/codex \
     && awk -F: '{ used[$3] = 1 } END { for (id = 500; id <= 65533; id++) if (!(id in used)) printf "agent:x:%d:%d::/home/agent:/bin/bash\n", id, id }' \
         /etc/passwd >> /etc/passwd \
     && awk -F: '{ used[$3] = 1 } END { for (id = 500; id <= 65533; id++) if (!(id in used)) printf "agent:x:%d:\n", id }' \
