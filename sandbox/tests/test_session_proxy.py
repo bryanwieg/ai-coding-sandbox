@@ -78,6 +78,8 @@ class Proxy:
         self.name = f"{network['run_id']}-proxy"
         self.policy = folder / "egress-policy.yaml"
         self.policy.write_text("")
+        self.state = folder / "state"
+        self.state.mkdir()
 
     def write(self, text):
         """Replace the policy, keeping the file the proxy mounts; {upstream}
@@ -96,12 +98,13 @@ class Proxy:
             " --user 13:13 --read-only --cap-drop ALL --security-opt no-new-privileges"
             " --tmpfs /run --tmpfs /tmp:mode=1777 {mount}"
             " --tmpfs /var/log/squid:uid=13,gid=13,mode=0755 --tmpfs /var/spool/squid:uid=13,gid=13,mode=0755"
-            " -v {policy}:/etc/squid/project-policy.yaml:ro {image}",
+            " -v {policy}:/etc/squid/project-policy.yaml:ro -v {state}:/etc/squid/state:ro {image}",
             name=self.name,
             label=self.label,
             network=self.network,
             mount=(broker or self.broker).mount("services"),
             policy=self.policy,
+            state=self.state,
             image=IMAGE,
         )
         assert started.returncode == 0, started.stderr
@@ -241,6 +244,23 @@ def test_an_addition_applies_once_approved(proxy):
     assert proxy.tunnel("fake.example") == "pinned-ok"
     assert "applying the project egress policy" in proxy.logs()
     assert "approv" not in proxy.logs()
+
+
+def test_a_copy_in_the_state_folder_is_picked_up_and_preferred(proxy):
+    """A copy renamed into the mounted state folder applies within 5 s with no
+    restart, and from then on the project file is ignored."""
+    proxy.write(FAKE.replace("fake.example", "project.example"))
+    proxy.start()
+    started = proxy.inspect(proxy.name, "StartedAt")
+    assert proxy.tunnel("project.example") == "pinned-ok", "no copy: the project file"
+    staged = proxy.state / ".incoming"
+    staged.write_text(FAKE.format(upstream=proxy.upstream))
+    staged.rename(proxy.state / "egress-policy.yaml")
+    reloaded = lambda: "reloaded the egress policy." in proxy.logs()
+    assert wait_until(reloaded, 5, delay=0.25), proxy.logs()[-2000:]
+    assert proxy.tunnel("fake.example") == "pinned-ok"
+    assert proxy.status("project.example") == "403"
+    assert proxy.inspect(proxy.name, "StartedAt") == started
 
 
 def test_an_invalid_policy_falls_back_to_the_base_policy(proxy):

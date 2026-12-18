@@ -410,6 +410,72 @@ def test_failed_step_launches_nothing(fn):
     assert log[-1] == IMAGES
 
 
+# The policy copy the proxy applies.
+
+
+def test_launch_reports_policy_changes_and_keeps_an_exact_copy(fn):
+    """Each launch lists the entries added and removed since the copy the last
+    launch made, then replaces the copy byte for byte; the state folder stays
+    out of Git."""
+    subprocess.run(["git", "init", "-q", str(fn.project)], check=True)
+    policy = fn.project / ".sandbox" / "egress-policy.yaml"
+    copy = fn.project / ".sandbox" / "state" / "egress-policy.yaml"
+
+    def changes(text):
+        policy.write_text(text)
+        result = fn.run("sandbox")
+        lines = result.stderr.splitlines()
+        assert copy.read_bytes() == policy.read_bytes()
+        return lines[1:]
+
+    https = "# names\nhttps:\n  - api.example.com # the API\n"
+    assert changes(https) == ["  + https api.example.com"]
+    assert changes(https) == []
+    assert changes("ssh:\n  - api.example.com\n") == [
+        "  + ssh api.example.com",
+        "  - https api.example.com",
+    ]
+    assert (fn.project / ".sandbox" / "state" / ".gitignore").read_text() == "*\n"
+    assert run(
+        ["git", "-C", str(fn.project), "status", "--porcelain"]
+    ).stdout.split() == [
+        "??",
+        ".sandbox/",
+    ]
+
+
+@pytest.mark.parametrize("kind", ["tracked", "linked folder", "linked copy"])
+def test_tracked_or_linked_state_stops_the_launch_before_compose(fn, kind):
+    subprocess.run(["git", "init", "-q", str(fn.project)], check=True)
+    sandbox = fn.project / ".sandbox"
+    state = sandbox / "state"
+    elsewhere = fn.folder / "elsewhere"
+    elsewhere.mkdir()
+    if kind == "linked folder":
+        state.symlink_to(elsewhere)
+    else:
+        state.mkdir()
+        if kind == "linked copy":
+            (state / "egress-policy.yaml").symlink_to(elsewhere / "policy")
+        else:
+            (state / "egress-policy.yaml").write_text("https:\n")
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(fn.project),
+                    "add",
+                    "-f",
+                    ".sandbox/state/egress-policy.yaml",
+                ],
+                check=True,
+            )
+    result = fn.run("sandbox")
+    assert result.returncode != 0
+    assert ("git rm -r --cached .sandbox/state" in result.stderr) == (kind == "tracked")
+    assert [line for line in fn.lines() if line.startswith("compose")] == []
+
+
 # Pruning released images.
 
 RELEASED = "ghcr.io/bryanwieg/ai-coding-sandbox@sha256:aaa ghcr.io/bryanwieg/ai-coding-sandbox@sha256:eee"
