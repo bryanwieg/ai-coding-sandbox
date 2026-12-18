@@ -17,30 +17,28 @@ which pins every image by digest. These services make up a session:
 | Service | Profile | Role |
 | --- | --- | --- |
 | `claude`, `codex` | named by the run | The agent, in the shared agent image with both agents' state volumes |
-| `claude-state-init`, `codex-state-init` | always | Give each state volume to your user; create the daemon's client certificate folder |
+| `state-init` | always | Give both state volumes and the project's cache to your user; create the daemon's client certificate folder |
 | `lifecycle` | always | Coordinates the project's session group and stops it after the last session ends |
 | `egress-proxy` | always | The only route out: an allowlisting Squid proxy |
 | `docker` | `docker` | A rootless Docker daemon for the project |
 | `publish` | `publish` | Forwards `SANDBOX_PUBLISH_PORTS` from the host to the daemon |
 | `ssh-agent`, `ssh-unlock` | `ssh` | Serve SSH keys without exposing them |
-| `trust`, `migrate-*-state` | `tools` | Approve the egress policy; copy old state |
 
 ## Set up a machine
 
-Once per machine, create the shared volumes. They hold sign-ins, sessions,
-memory, settings and plugins for every project, and egress approvals:
+Once per machine, create the two shared volumes. They hold sign-ins, sessions,
+memory, settings and plugins for every project:
 
 ```sh
 docker volume create ai-coding-sandbox-claude-state
 docker volume create ai-coding-sandbox-codex-state
-docker volume create ai-coding-sandbox-trust
 ```
 
 The volumes are external, so no project's `down -v` can delete them. Build
 caches are not shared: each project gets its own `cache` volume at `/cache`,
-created by Compose and named after the project. To move state over from the
-retired `run-sandbox` launcher, see
-[Migrate from run-sandbox](#migrate-from-run-sandbox).
+created by Compose and named after the project. The installer also creates an
+`ai-coding-sandbox-trust` volume, which only a previous release's Compose file
+declares; nothing uses it now.
 
 The shell functions in [`shell/sandbox.sh`](shell/sandbox.sh) shorten the
 commands below. Sessions need only the published images and Compose file, so
@@ -55,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/bryanwieg/ai-coding-sandbox/main/in
 
 It downloads `shell/sandbox.sh` from `main` to
 `~/.local/share/ai-coding-sandbox/sandbox.sh` (under `$XDG_DATA_HOME` when
-set), replacing the copy only after a complete download. It creates the three
+set), replacing the copy only after a complete download. It creates the state
 volumes when Docker is reachable, and sources the functions from the startup
 file of the shell that runs it, which may differ from the login shell in
 `$SHELL`. A startup file that already sources them, from a checkout for
@@ -93,46 +91,48 @@ sandbox/bin/install-shell-functions ~/.zshrc   # or name the file
 | Function | Runs |
 | --- | --- |
 | `sandbox --help` (or `-h`) | Show sandbox commands and parameters without starting Docker; works before setup |
-| `sandbox-init [--reference PATH] [--force]` | `sandbox-init-config` from the dedicated init image, offline, in this folder |
-| `sandbox [SERVICE [ARGS...]]` | For `claude` and `codex`, first update the installed functions and load them into this shell; without `.sandbox/env`, run `sandbox-init` at a Git repository's root (and stage `.sandbox/`) or in a folder outside any repository; approve egress, unlock SSH if enabled, then run the agent with Compose (default `claude`); other services run directly |
-| `sandbox-trust` | `sandbox trust`, then reload a running proxy whose policy changed |
+| `sandbox-init [--reference PATH] [--force]` | `sandbox-init-config` from the tools image (`init-latest`), offline, in this folder |
+| `sandbox [SERVICE [ARGS...]]` | For `claude` and `codex`, first update the installed functions and load them into this shell; without `.sandbox/env`, run `sandbox-init` at a Git repository's root (and stage `.sandbox/`) or in a folder outside any repository; copy the egress policy for the proxy, unlock SSH if enabled, then run the agent with Compose (default `claude`); other services run directly |
 | `sandbox-unlock` | Unlock SSH keys for the running session group or for a session you start within two minutes |
 | `sandbox-stop` | Stop the project's sessions and services, keeping its volumes |
 | `sandbox-status` | Show the project's session group status |
-| `sandbox-prune` | Remove released sandbox images that a newer release replaced; runs after every `claude` or `codex` session |
+| `sandbox-prune` | Remove released sandbox images that a newer release replaced; runs after a `claude` or `codex` session when the launch may have brought new images |
 
 For `claude` and `codex`, including a shell or command in either image,
 `sandbox` first updates an installed copy of the functions as described
-above, before it creates a missing `.sandbox/`. It then pulls missing images
-and builds images configured for local builds before starting any services.
-It waits for a stopping group, then validates
-and automatically approves the project's egress policy. With the `ssh`
-profile enabled, it unlocks SSH keys if none are loaded, prompting for
-passphrases when needed. A failed approval or unlock stops the launch.
+above, before it creates a missing `.sandbox/`. It then refuses a tracked or
+linked `.sandbox/state` (see [The state folder](#the-state-folder)), prints the
+egress policy changes and replaces the proxy's copy of the policy (see
+[Egress policy](#egress-policy)), and waits for a stopping group. With the
+`ssh` profile enabled, it pulls missing images and builds images configured for
+local builds first, then unlocks SSH keys if none are loaded, prompting for
+passphrases when needed; a failed unlock stops the launch. Just before
+launching, `sandbox` checks again and waits if the group is stopping, so the
+next group starts with the current settings. If services are still running at
+the wait limit, `sandbox` names and removes the stuck containers.
+
+The launch itself is one `docker compose --env-file .sandbox/env run --rm
+--pull missing --build claude` (or `codex`), which pulls missing images and
+builds images configured for local builds in the same call. Only a launch with
+SSH on pulls and builds separately, because `ssh-unlock` needs the images
+first.
 
 When a `claude` or `codex` session ends, successful or not, `sandbox` runs
-`sandbox-prune`. Each release pins its images by digest, so an update leaves
-the previous ones behind untagged; `sandbox-prune` removes the untagged
-images of `ghcr.io/bryanwieg/ai-coding-sandbox` that neither this project's
-Compose file nor any container, running or stopped, uses. Tagged images stay.
-A stopped service container of another project keeps its image until that
-project's next launch replaces the container. A project on other images, such
-as a development checkout, skips the cleanup. It does not touch build cache
-or the session daemon's own data; see [Keeping Docker data](#keeping-docker-data).
-
-Automatic approval means policy edits take effect without a separate review
-prompt. The policy and trust store remain read-only to the agent. When this
-project's proxy is already running with a different policy, `sandbox` reloads
-it in place before launching; running sessions keep their open connections.
-A proxy from an older image, which cannot reload, is restarted instead, and
-the open connections of other sessions (an SSH login, a streaming request)
-drop once. Just before launching, `sandbox` checks again and waits if the
-group is stopping, so the next group starts with the current settings. If
-services are still running at the wait limit, `sandbox` names and removes
-the stuck containers.
+`sandbox-prune` if the launch may have pulled or replaced a released image;
+otherwise it skips the cleanup and its Compose call. Each release pins its
+images by digest, so an update leaves the previous ones behind untagged;
+`sandbox-prune` removes the untagged images of
+`ghcr.io/bryanwieg/ai-coding-sandbox` that neither this project's Compose file
+nor any container, running or stopped, uses. Tagged images stay. A stopped
+service container of another project keeps its image until that project's next
+launch replaces the container. A project on other images, such as a
+development checkout, skips the cleanup. It does not touch build cache or the
+session daemon's own data; see [Keeping Docker data](#keeping-docker-data).
 
 These preparation steps belong to the optional shell function. Direct
-`docker compose` launches still require manual `trust` and `ssh-unlock`.
+`docker compose` launches still require manual `ssh-unlock`, and the proxy
+applies the project's policy file or a copy an earlier launch left (see
+[Egress policy](#egress-policy)).
 After updating this checkout, reload the functions with
 `. sandbox/shell/sandbox.sh` from the repository root, or open a new shell.
 
@@ -223,8 +223,8 @@ docker run --rm --pull=always -it --network none --read-only --tmpfs /tmp \
   ghcr.io/bryanwieg/ai-coding-sandbox:init-latest sandbox-init-config
 ```
 
-The initializer contains neither Codex nor Claude. Each invocation checks the
-registry for the current init image; Docker reuses cached layers and downloads
+The tools image contains neither Codex nor Claude. Each invocation checks the
+registry for the current `init-latest`; Docker reuses cached layers and downloads
 only missing layers. The initializer itself runs without network access.
 `SANDBOX_INIT_IMAGE` selects another image (it must be available in a registry).
 
@@ -316,8 +316,6 @@ each project needs a folder of its own; earlier releases put most projects
 at `/workspace` itself, where they shared one history and memory. Older
 `.sandbox/env` files need these changes, which take effect with this release:
 
-- Remove `CONTEXT7_API_KEY`, also from `.sandbox/agent.env`: the image no
-  longer includes Context7, and nothing reads the key.
 - Remove `SANDBOX_PROJECT`, `SANDBOX_PROJECT_PATH` and
   `SANDBOX_REFERENCE_MOUNT`. They are ignored: the reference is always at
   `/reference`, and the launch folder is no longer compared with a setting.
@@ -424,9 +422,7 @@ credentials. `SANDBOX_AGENT` names the agent the session starts;
 in Claude's state volume, so plugin settings and tool
 config (`go env`, Git, pip, Ruff) persist with a read-only home and
 are the same whichever agent runs, including a Codex build that Claude
-started. An explicit `XDG_CONFIG_HOME` is preserved. The home is `/home/agent`;
-`/home/claude` and `/home/codex`, the homes of the former per-agent images,
-link to it, so paths saved in existing state still resolve.
+started. An explicit `XDG_CONFIG_HOME` is preserved. The home is `/home/agent`.
 
 Both agents run without their own bubblewrap sandboxes, which Docker's default
 seccomp profile blocks. The container's boundary replaces them. The image
@@ -473,7 +469,7 @@ Agents have only an internal network. All traffic goes through
   `claudeusercontent.com`, `githubcopilot.com`);
 - SSH (`CONNECT` to port 22) to `gitlab.com`, from the base list's `ssh`
   section; its host key still belongs in `.sandbox/ssh/known_hosts`;
-- plus the project's approved additions in `.sandbox/egress-policy.yaml`:
+- plus the project's additions in `.sandbox/egress-policy.yaml`:
   `https` (`CONNECT`, port 443 by default), `http` (plain HTTP, port 80 by
   default) and `ssh` (`CONNECT`, port 22 by default), each entry a bare
   name or `name:port` for another port, and `hosts` pins
@@ -483,11 +479,10 @@ Agents have only an internal network. All traffic goes through
 
 A project whose work cannot fit an allowlist can set `unrestricted_out: true`
 at the top level of its policy instead (`unrestricted: true`, its older name,
-works the same). Once approved, the proxy allows every
+works the same). The proxy then allows every
 host and port for that project folder: HTTPS and SSH tunnels and plain HTTP.
 That removes egress filtering for the project, so an agent misled by what it
-reads could send data anywhere; `trust` warns about it, and each session
-start repeats the warning. The networks stay internal, so traffic that
+reads could send data anywhere; the session start warns about it. The networks stay internal, so traffic that
 ignores the proxy variables (raw TCP, UDP, DNS lookups outside the proxy)
 still cannot leave, and the session daemon's containers proxy only HTTPS;
 [direct egress](#direct-egress-for-containers) is the opt-in for those.
@@ -497,7 +492,7 @@ can create a subdomain (such as `*.readthedocs.io`) and sites that accept
 anonymous edits (such as Wikipedia), since those could carry data out; a
 project adds them to its own policy if it needs them. The session guide tells
 agents to ask for a refused documentation host by name, with the policy
-entry and `trust` command, instead of giving up.
+entry to add, instead of giving up.
 
 Everything else gets a 403 from the proxy. Clearing the proxy variables only
 removes the route. Package registries other than Go's and PyPI are not in
@@ -506,41 +501,54 @@ no code that runs on their own). PyPI is allowed so agents can install
 Python packages into a virtual environment in the project or `/cache`;
 packages run their own code at install and import, inside the session's
 limits, so review what an agent installs.
-`registry.npmjs.org` would let any agent install npm packages with automatic
-approval, so npm-sourced plugins cannot install. The agent image turns off Claude Code's
+`registry.npmjs.org` would let any agent install npm packages, so npm-sourced
+plugins cannot install. The agent image turns off Claude Code's
 the optional traffic that would need more hosts (telemetry, error reporting,
 claude.ai MCP connectors and auto-updates).
 
-A project's additions apply only after approval. The `sandbox` shell command
-approves them automatically before launching an agent. For direct Compose
-launches, approve them manually:
+A project's additions apply without approval: the policy is the project's own
+file, and the agent cannot write it, because `.sandbox/` is read-only in the
+session. An invalid project policy is left out as a whole, so the proxy keeps
+running with the base policy; check the file with
+`sandbox-policy check project .sandbox/egress-policy.yaml`, as the session
+guide says.
 
-```sh
-sandbox-trust     # docker compose --env-file .sandbox/env run --rm trust
-```
+### The state folder
 
-`trust` shows the additions, or what changed since the last approval, and
-records the approval in the shared trust volume for this project folder.
-Its `--yes` option skips the confirmation prompt while retaining validation;
-the shell function uses it during startup. It
-has no network, and the proxy mounts that volume read-only, so nothing in a
-session can approve its own policy. Comment and layout changes keep an
-approval; a new entry withdraws it until you approve again. An unapproved or
-invalid policy leaves the base policy in force, and the session start says so.
+The proxy reads the policy from a copy in `.sandbox/state/`, which it mounts
+read-only as a folder. Each `sandbox` launch of `claude` or `codex`:
 
-The proxy applies the policy when it starts, and reloads it in place on
-request without dropping connections. To change the policy while a session is
-running, edit `.sandbox/egress-policy.yaml` and run `sandbox-trust` in another
-terminal on the host: after approval it reloads the running proxy, and the
-session can use the new entries at once. The `sandbox` command does the same
-for a running proxy whose policy is out of date. After approving a change with
-a direct Compose command while sessions are running, reload it yourself:
+1. Compares the entries of `.sandbox/egress-policy.yaml` with the copy and
+   prints each added entry as `  + SECTION ITEM` (such as `  + https
+   api.example.com`) and each removed one as `  - SECTION ITEM`, under
+   `sandbox: egress policy changes since the last launch:`. The first launch
+   prints every entry as an addition, and a launch with no change prints
+   nothing about the policy. Moving a name between sections shows as a removal
+   and an addition. Control characters in an entry print as `?`.
+2. Replaces `.sandbox/state/egress-policy.yaml` atomically, through a
+   temporary file and `mv`, so the proxy never reads a partial copy.
+3. Writes `.sandbox/state/.gitignore` containing `*`, so Git tracks nothing
+   in the folder in any project.
 
-```sh
-docker compose --env-file .sandbox/env exec egress-proxy sandbox-proxy-config --reload
-```
+The launcher stops, naming the fix, when Git tracks a path under
+`.sandbox/state/` (run `git rm -r --cached .sandbox/state`) or when
+`.sandbox/state` or its copy is a link or not a regular file. A session
+started without the launcher refuses at startup in the same cases.
 
-A change that is not approved reloads to the base policy alone.
+The proxy applies the copy when it is a regular file, and otherwise
+`.sandbox/egress-policy.yaml`, which stays mounted read-only. While it runs it
+polls the folder every second and reloads Squid in place, without dropping
+connections, when the copy appears, changes or disappears. To change the
+policy while a session is running, edit `.sandbox/egress-policy.yaml` and run
+`sandbox` again in the project: the launch copies the file, and the running
+proxy applies it within seconds, with no restart and no call to the proxy. A
+session that is already running keeps working and gets the new entries.
+
+With plain Compose (`docker compose --env-file .sandbox/env run claude`),
+Compose creates `.sandbox/state/` when it is missing and nothing refreshes the
+copy. A copy that an earlier launch left outranks an edited project file, so
+after editing the policy run `sandbox` once, or delete the copy and restart the
+proxy.
 
 SSH entries can specify a port for each destination:
 
@@ -552,8 +560,8 @@ ssh:
 
 The first entry allows port 22; the second allows only port 2222 on
 `server.example`. Ports must be decimal integers from 1 to 65535 without
-leading zeros. Changing a port requires approval again. The proxy allows
-CONNECT to the approved destination and port; it does not inspect the tunnel
+leading zeros. The proxy allows
+CONNECT to the listed destination and port; it does not inspect the tunnel
 to verify that the traffic is SSH.
 
 ## Docker
@@ -780,16 +788,6 @@ Credentials stay in each agent's state volume, outside every project and
 image. The headless image has no system credential store, so the GitHub CLI
 may keep its token in plain text there.
 
-## Context7
-
-The image no longer includes the Context7 MCP server, and the base policy no
-longer allows `context7.com`. Earlier images registered the server in the
-state volume, so each start removes that entry (`10-remove-context7`): from
-Codex's `config.toml` and from Claude Code's `.claude.json`. A Context7 server
-you configured yourself, with another command, is kept; it needs
-`.context7.com` in the project's egress policy. A `CONTEXT7_API_KEY` left in
-`.sandbox/agent.env` is unused and can be deleted.
-
 ## Claude Code settings
 
 At each start, `claude/init.d/20-settings` sets
@@ -803,8 +801,7 @@ the project's own `.claude/settings.json`.
 When `settings.json` has no `statusLine`, `20-settings` also sets one that
 saves Claude's plan usage to `claude-usage.json` in the config folder (read by
 phased-delivery's `claude-usage.py`). It replaces only the earlier capture
-commands, which also ran Ponytail's status line. Any other status line is kept
-and then captures no usage.
+commands. Any other status line is kept and then captures no usage.
 
 ## Bundled plugins
 
@@ -830,8 +827,7 @@ for Go and Python through the image's gopls and Pyright language servers.
 Both agents include the user's own plugins from
 `bryanwieg/ai-coding-plugins`. A plugin dropped from a manifest stays installed
 in the state volume; a `remove <plugin>@<marketplace>` or
-`remove marketplace <name>` entry uninstalls it there, as the manifests do for
-Ponytail, which earlier images shipped.
+`remove marketplace <name>` entry uninstalls it there.
 `check-sandbox` rejects malformed entries.
 
 ## Tools in the image
@@ -868,7 +864,7 @@ both agent services use the hostname `sandbox`. Start one with
 
 PowerShell remoting to Windows hosts uses the existing SSH client, proxy
 configuration, known hosts and forwarded agent. For an SSH-enabled host in
-the project's approved SSH list, use:
+the project's SSH list, use:
 
 ```powershell
 New-PSSession -HostName <host> -UserName <user> -Options @{ UpdateHostKeys = 'no'; BatchMode = 'yes' }
@@ -920,34 +916,6 @@ the network only through the egress proxy. The agent can also change the
 server in `/cache/vscode`, so treat the attached window as untrusted: do not
 open host folders or grant it anything the agent should not have.
 
-## Migrate from run-sandbox
-
-`run-sandbox` kept each agent's state in volumes named after the workspace
-folder, such as `ai-coding-sandbox_claude-state`. After creating the shared
-volumes, copy them over from any project that has a `.sandbox/env`:
-
-```sh
-SANDBOX_MIGRATE_FROM=ai-coding-sandbox docker compose --env-file .sandbox/env run --rm migrate-claude-state
-SANDBOX_MIGRATE_FROM=ai-coding-sandbox docker compose --env-file .sandbox/env run --rm migrate-codex-state
-```
-
-`SANDBOX_MIGRATE_FROM` is the old workspace folder's name
-(`codex-sandbox-workspace` for checkouts older than the rename). The copy
-fills only an empty volume, so a second run changes nothing, and it never
-modifies the old volume. To add a second old workspace's Claude conversations
-and memory to state already migrated, add `SANDBOX_MIGRATE_MODE=merge`: it
-copies only missing files and merges the prompt history, never overwriting
-anything. Sign-ins, settings and plugins stay those of the first copy.
-
-Claude keys conversations by folder: `run-sandbox` used
-`/workspace/src/my-project`, and sessions use `/workspace/<COMPOSE_PROJECT_NAME>`.
-Rename the folder as in [Upgrading an older
-configuration](#upgrading-an-older-configuration) so `claude --resume` finds
-earlier sessions. Once you have checked them, delete the
-old volumes with `docker volume rm`, along with the leftover `sandbox/.env`,
-`sandbox/.ssh/`, `sandbox/squid/egress-policy.yaml` and
-`sandbox/.proxy-state/` in an old checkout.
-
 ## Reset
 
 To discard one agent's sign-ins, sessions, memory and plugins, remove its
@@ -967,10 +935,10 @@ that project's own volumes (daemon data, certificates and the SSH socket).
 | "Run sandbox-init-config first" | `.sandbox/env` lacks `COMPOSE_PROJECT_NAME` or `SANDBOX_UID`; start from the project root, or add them. |
 | ".sandbox/env must belong to you" or "readable only by you" | Run the `chown` or `chmod 600` it prints. |
 | "the SSH key folder is inside the project or reference root" | Move the keys out and set `SANDBOX_SSH_KEY_DIR`. |
-| "…/ssh-keys holds files that this session could read" | A `run-sandbox` workspace's `ssh-keys/` still holds private keys; move them to the key folder. |
-| "the project egress policy is not approved" or "is invalid" | Run `sandbox-trust`. |
+| "the project egress policy is invalid" | Run `sandbox-policy check project .sandbox/egress-policy.yaml` and fix what it names; until then the proxy applies the base policy alone. |
+| "Git tracks a path under .sandbox/state" or ".sandbox/state must be a real folder" | Run the fix it prints (`git rm -r --cached .sandbox/state`, then commit; or `rm -r .sandbox/state` for a link). |
 | "SSH is enabled, but no keys are unlocked" | Run `sandbox-unlock`. |
-| A 403 or a failed `CONNECT` in the session | The destination is not allowed; add it to `.sandbox/egress-policy.yaml` and approve it. |
+| A 403 or a failed `CONNECT` in the session | The destination is not allowed; add it to `.sandbox/egress-policy.yaml` and relaunch with `sandbox`. The running proxy applies it within seconds. |
 | The Compose file or an image fails to download | Starting needs the registry; while the packages are private, `docker login ghcr.io` first. |
 | A port is already allocated | Free the host port or change `SANDBOX_PUBLISH_PORTS`. |
 
@@ -980,13 +948,13 @@ The Dockerfile has a shared `base` stage with all agent-independent tooling
 and one `agent` target with both CLIs, each installed in its own stage and
 layer from its pinned manifest (`claude/package.json` under `/opt/claude`,
 `codex/package.json` under `/opt/codex`); `sandbox-agent-version claude` or
-`codex` prints either version. The other targets are `session-init`,
-`session-lifecycle`, `session-daemon`, `session-proxy`, `session-forwarder`
-and `session-ssh-agent`.
+`codex` prints either version. The other targets are `session-lifecycle`,
+`session-daemon`, `session-proxy` and `session-tools`, one small Alpine image
+that serves `sandbox-init`, the port forwarder and the SSH agent.
 
 `ENTRYPOINT` is `sandbox-entrypoint`, which supplies the runtime user's
 identity and joins the broker through `sandbox-lifecycle run` when
-`SANDBOX_SESSION=1`. The proxy, daemon, forwarder and SSH agent images run
+`SANDBOX_SESSION=1`. The proxy, daemon and tools images run
 their service scripts under `sandbox-lifecycle run`. The agent's default
 `CMD`, `sandbox-start`, runs the executable scripts in
 `/usr/local/libexec/sandbox/init.d/` in name order, then those of the agent
@@ -1000,8 +968,8 @@ exiting with the agent's status. A `docker stop` skips them.
 Each agent's `init.d` scripts, `agent` and `auth` come from `claude/` or
 `codex/`; the shared scripts live in `image/`. Scripts that only make sense in a session check
 `SANDBOX_SESSION=1`, which the Compose file sets, so the agent image also runs on
-its own. `sandbox-init` uses a separate Alpine image containing only the
-initializer script and standard system tools.
+its own. `sandbox-init` runs `sandbox-init-config` from the tools image, which holds
+no agent.
 
 ### Branch tests and candidate images
 
@@ -1030,8 +998,8 @@ The image inputs are everything under `sandbox/` except `bin/`, `shell/`,
 `tests/`, `README.md`, `compose.dev.yaml` and `compose.session.yaml`. Their
 hash, `bin/ci-plan image-hash`, is the git tree hash of those paths, so a
 change to a test, a host-side script or documentation leaves it unchanged.
-One `images` job builds the seven released targets (`init`, `agent`,
-`docker-daemon`, `proxy`, `forwarder`, `ssh-agent`, `lifecycle`) with
+One `images` job builds the five released targets (`agent`,
+`docker-daemon`, `proxy`, `tools`, `lifecycle`) with
 `docker buildx bake` from [`docker-bake.json`](docker-bake.json) and pushes
 each as `ghcr.io/bryanwieg/ai-coding-sandbox:candidate-<hash>-<name>`. Buildx
 reads and writes a GHCR registry cache, `buildcache-<name>` with `mode=max`,
@@ -1063,12 +1031,10 @@ single agent version names it; `sandbox-agent-version` reports each:
 | Image | Version tag | Moving tag |
 | --- | --- | --- |
 | Agents (Claude Code and Codex) | `agent-<release ID>` | `agent-latest` |
-| Project initializer | `init-<release ID>` | `init-latest` |
 | Lifecycle broker | `lifecycle-<image version>` | `lifecycle-latest` |
 | Session daemon | `docker-daemon-<release ID>` | `docker-daemon-latest` |
 | Egress proxy | `proxy-<release ID>` | `proxy-latest` |
-| Port forwarder | `forwarder-<release ID>` | `forwarder-latest` |
-| ssh-agent | `ssh-agent-<release ID>` | `ssh-agent-latest` |
+| Tools (project initializer, port forwarder, ssh-agent) | `tools-<release ID>` | `tools-latest`, also tagged `init-latest` |
 
 An image whose rebuild has the same content as its newest version, ignoring
 the build time and the commit label, keeps that version and digest, so a
@@ -1094,7 +1060,7 @@ are the only check.
 Dependabot checks daily for Codex, Pyright (`package.json`),
 gopls (the `sandbox/gopls` module) and the Docker images (including the SDK
 supplying PowerShell and the `golang` image supplying Go). These skip
-Dependabot's default 3-day cooldown, except Alpine and socat. Its weekly
+Dependabot's default 3-day cooldown, except Alpine. Its weekly
 maintenance group covers Compose images, GitHub Actions
 and Python tools (`requirements.in`, with every dependency locked by hash in
 the `pip-compile` output `requirements.txt`). Dependency installs use independent build stages
