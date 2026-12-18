@@ -62,7 +62,9 @@ def test_secrets_file_and_templates(project):
     assert "agent.env" in ignored
     policy = str(sandbox / "egress-policy.yaml")
     assert run([str(POLICY), "check", "project", policy]).returncode == 0
-    assert run([str(POLICY), "hash", policy]).stdout.strip() == ""
+    additions = run([str(POLICY), "additions", policy])
+    assert additions.returncode == 0
+    assert additions.stdout == ""
     assert (sandbox / "ssh" / "config").is_file()
     assert (sandbox / "ssh" / "known_hosts").is_file()
     assert not (sandbox / ".env.tmp").exists()
