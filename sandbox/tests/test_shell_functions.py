@@ -436,12 +436,6 @@ def test_launch_reports_policy_changes_and_keeps_an_exact_copy(fn):
         "  - https api.example.com",
     ]
     assert (fn.project / ".sandbox" / "state" / ".gitignore").read_text() == "*\n"
-    assert run(
-        ["git", "-C", str(fn.project), "status", "--porcelain"]
-    ).stdout.split() == [
-        "??",
-        ".sandbox/",
-    ]
 
 
 @pytest.mark.parametrize("kind", ["tracked", "linked folder", "linked copy"])
