@@ -27,6 +27,7 @@ Usage errors exit 2, as in release-tags.
 """
 
 import argparse
+import subprocess
 import sys
 
 GROUPS = ("static", "host", "lifecycle", "image", "audit")
@@ -39,18 +40,83 @@ TARGETS = (
     ("session-ssh-agent", "ssh-agent"),
     ("session-lifecycle", "lifecycle"),
 )
-MOCK_HASH = "0" * 40
 MOCK_DIGEST = "sha256:" + "0" * 64
+# Entries directly under sandbox/ that are not image inputs.
+NOT_IMAGE_INPUTS = frozenset(
+    ("bin", "shell", "tests", "README.md", "compose.dev.yaml", "compose.session.yaml")
+)
+COMPOSE_FILES = ("sandbox/compose.session.yaml", "sandbox/compose.dev.yaml")
+
+
+class PlanError(Exception):
+    pass
+
+
+def is_image_input(path):
+    parts = path.split("/", 2)
+    return len(parts) > 1 and parts[0] == "sandbox" and parts[1] not in NOT_IMAGE_INPUTS
+
+
+def path_groups(path):
+    if path.startswith(".github/workflows/") or path == "sandbox/bin/ci-plan":
+        return set(GROUPS)
+    in_sandbox = path.startswith("sandbox/")
+    image = is_image_input(path) or path in COMPOSE_FILES
+    rules = {
+        "static": in_sandbox or path == "install.sh",
+        "host": (in_sandbox and path != "sandbox/README.md") or path == "install.sh",
+        "lifecycle": path.startswith("sandbox/lifecycle/")
+        or path == "sandbox/tests/test-lifecycle.sh",
+        "image": image or path.startswith("sandbox/tests/"),
+        "audit": image
+        or path == "sandbox/bin/audit-sandbox"
+        or path.startswith("sandbox/shell/"),
+    }
+    return {group for group, selected in rules.items() if selected}
 
 
 def groups(args):
+    paths = [line.rstrip("\r\n") for line in sys.stdin]
+    selected = set().union(*(path_groups(path) for path in paths if path))
     for group in GROUPS:
-        print(f"{group}=true")
+        print(f"{group}={str(group in selected).lower()}")
     return 0
 
 
+def git(*argv, stdin=None):
+    # An argument list, never a shell: revisions come from pull requests.
+    result = subprocess.run(
+        ("git", *argv), input=stdin, capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise PlanError(f"git {argv[0]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def resolve(rev):
+    try:
+        return git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+    except PlanError:
+        raise PlanError(f"cannot read revision {rev}") from None
+
+
+def image_entry(entry):
+    """Turns an ls-tree entry of sandbox/ into a mktree entry, or None."""
+    meta, path = entry.split("\t", 1)
+    name = path.removeprefix("sandbox/")
+    return None if name in NOT_IMAGE_INPUTS else f"{meta}\t{name}"
+
+
+def tree_hash(commit):
+    # Read from committed objects only, never the working tree.
+    listing = git("ls-tree", "-z", "--full-tree", commit, "sandbox/")
+    entries = [image_entry(entry) for entry in listing.split("\0") if entry]
+    kept = "".join(f"{entry}\0" for entry in entries if entry)
+    return git("mktree", "-z", stdin=kept).strip()
+
+
 def image_hash(args):
-    print(MOCK_HASH)
+    print(tree_hash(resolve(args.rev)))
     return 0
 
 
@@ -67,6 +133,19 @@ def candidates(args):
 
 
 def needs_rebase(args):
+    head, main = resolve(args.head), resolve(args.main)
+    try:
+        base = git("merge-base", head, main).strip()
+    except PlanError:
+        raise PlanError(f"no merge base of {args.head} and {args.main}") from None
+    base_hash = tree_hash(base)
+    if tree_hash(head) != base_hash and tree_hash(main) != base_hash:
+        print(
+            f"rebase needed: {args.head} and {args.main} both changed image inputs"
+            f" since their merge base {base}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -98,8 +177,16 @@ def parser():
 
 
 def main():
-    args = parser().parse_args()
-    return args.run(args)
+    root = parser()
+    args = root.parse_args()
+    revisions = [getattr(args, name, None) for name in ("rev", "head", "main")]
+    if any(rev and rev.startswith("-") for rev in revisions):
+        root.error("a revision must not begin with '-'")
+    try:
+        return args.run(args)
+    except PlanError as error:
+        print(f"ci-plan: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
