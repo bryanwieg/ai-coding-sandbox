@@ -102,7 +102,10 @@ class Forge:
 
     def plan(self, *args):
         (self.bin / "state.json").write_text(json.dumps({"pulls": self.pulls, "runs": self.runs}))
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        # The rebase commits; CI runners have no git identity of their own.
+        identity = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
+                    for key, value in (("NAME", "t"), ("EMAIL", "t@t"))}
+        env = {**os.environ, **identity, "PATH": f"{self.bin}:{os.environ['PATH']}"}
         return subprocess.run([PLAN, *args], cwd=self.repo, env=env, capture_output=True, text=True, check=False)
 
 
