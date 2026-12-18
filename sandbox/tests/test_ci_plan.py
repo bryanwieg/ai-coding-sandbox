@@ -87,3 +87,25 @@ def test_stale_candidates_selects_only_old_candidate_only_versions():
     ]
     out = plan("stale-candidates", "--keep", keep, stdin=json.dumps(versions))
     assert out == ["1", "8"]
+
+
+def test_needs_rebase_exit_status_tells_rebase_from_error(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    commit(repo, {"sandbox/Dockerfile": "a\n", "sandbox/docker-bake.json": "{}\n"})
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "switch", "-qc", "side"], cwd=repo, check=True)
+    commit(repo, {"docs/note": "x\n"})
+    subprocess.run([*git, "switch", "-q", "main"], cwd=repo, check=True)
+    commit(repo, {"sandbox/Dockerfile": "b\n"})
+    one_side = run([PLAN, "needs-rebase", "side", "main"], cwd=repo)
+    subprocess.run([*git, "switch", "-q", "side"], cwd=repo, check=True)
+    commit(repo, {"sandbox/docker-bake.json": "{\"a\": 1}\n"})
+    both = run([PLAN, "needs-rebase", "side", "main"], cwd=repo)
+    unreadable = run([PLAN, "needs-rebase", "nope", "main"], cwd=repo)
+    assert one_side.returncode == 0
+    assert both.returncode == 3
+    assert both.stderr.startswith("rebase needed:")
+    assert unreadable.returncode == 1
+    assert unreadable.stderr.startswith("ci-plan: cannot read revision nope")
