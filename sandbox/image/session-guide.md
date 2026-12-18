@@ -231,8 +231,9 @@ policy and SSH settings) can be committed to share them with the project.
   (npm, Packagist, apt) are blocked unless the project's policy adds them,
   so installing those packages usually fails. Prefer the installed tools;
   when a task needs a package or another destination, tell the user which
-  name to add to `.sandbox/egress-policy.yaml`, after which they restart the
-  project's sessions.
+  name to add to `.sandbox/egress-policy.yaml`, after which they launch a
+  session with `sandbox` (with plain Compose, after all the project's
+  sessions end).
 - A refused destination shows up as a 403 from the proxy or a failed
   `CONNECT` tunnel. That means the name is not allowed; do not retry it
   another way.
@@ -250,7 +251,8 @@ policy and SSH settings) can be committed to share them with the project.
     https:
       - docs.example.org
 
-  then end all of this project's sessions and start a new one.
+  then run `sandbox` again in this project; the running proxy applies it
+  within seconds.
   ```
 
   While waiting, use what is reachable: web search, the
