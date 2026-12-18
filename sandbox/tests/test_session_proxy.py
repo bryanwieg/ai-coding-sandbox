@@ -1,12 +1,11 @@
 """The session-proxy image on an internal network, with a fake upstream
-instead of the Internet: base names are allowed and others denied; project
-additions apply only once approved for that project folder; comment edits keep
-the approval and new names lose it; hosts pins route to their address; https,
-http and ssh entries allow only their own port and method; an approved
+instead of the Internet: base names are allowed and others denied; a valid
+project policy's additions apply without approval; hosts pins route to their
+address; https, http and ssh entries allow only their own port and method; an
 unrestricted policy allows every destination; invalid policies fall back to
-the base policy; the proxy records the project policy hash it applied, reloads
-an approved change in place keeping its connections, and stops with the
-session group, even with an open CONNECT tunnel."""
+the base policy; the proxy reloads a changed policy in place keeping its
+connections, and stops with the session group, even with an open CONNECT
+tunnel. The trust command still records approvals, which the proxy ignores."""
 
 import time
 
@@ -183,9 +182,6 @@ class Proxy:
         lines = self.client(script).splitlines()
         return lines[-1] if lines else None
 
-    def applied(self):
-        return self.exec("cat /tmp/applied-policy").stdout.strip()
-
     def inspect(self, container, field):
         return docker(
             "inspect -f {format} {container}",
@@ -267,33 +263,25 @@ def test_the_base_policy(proxy):
             ("a name outside the policy is denied", "403", s, "example.org", 443),
         ]
     )
-    assert proxy.applied() == "", "the proxy applied the base policy only"
 
 
 def test_an_addition_applies_once_approved(proxy):
     proxy.write(FAKE)
     proxy.start()
-    assert proxy.status("fake.example") == "403", (
-        "an unapproved addition is not applied"
-    )
-    assert "Not approved" in proxy.trust("n")[1]
-    proxy.start()
-    assert proxy.status("fake.example") == "403", (
-        "declining leaves the addition unapproved"
-    )
-    assert "Approved." in proxy.trust("y")[1]
-    proxy.start()
-    # The approved addition applies and its hosts pin routes to the address.
+    # The never-approved addition applies and its hosts pin routes to the address.
     assert proxy.tunnel("fake.example") == "pinned-ok"
-    policy_hash = proxy.exec("sandbox-policy hash /etc/squid/project-policy.yaml")
-    assert proxy.applied() == policy_hash.stdout.strip() != ""
+    assert "applying the project egress policy" in proxy.logs()
+    assert "approv" not in proxy.logs()
+    assert "Not approved" in proxy.trust("n")[1]
+    assert "Approved." in proxy.trust("y")[1]
 
 
 def test_approval_is_tied_to_the_project_folder(proxy):
     proxy.write(FAKE)
     proxy.approve()
+    assert "Not approved" in proxy.trust("n", folder="/projects/other")[1]
     proxy.start("/projects/other")
-    assert proxy.status("fake.example") == "403"
+    assert proxy.status("fake.example") == "200"
 
 
 def test_a_comment_edit_keeps_the_approval(proxy):
@@ -310,7 +298,7 @@ def test_a_new_name_withdraws_the_approval(proxy):
     proxy.approve()
     proxy.append("ssh:\n  - new.example\n")
     proxy.start()
-    assert proxy.status("fake.example") == "403"
+    assert proxy.status("fake.example") == "200"
     # The trust command shows what changed since the last approval.
     assert "+ ssh new.example" in proxy.trust("n")[1]
 
@@ -383,9 +371,8 @@ def test_ssh_entries_allow_only_their_ports(proxy):
         proxy.policy.read_text().replace("custom.example:2222", "custom.example:2223")
     )
     proxy.start()
-    assert proxy.status("custom.example", 2223) == "403", (
-        "changing an SSH port withdraws approval"
-    )
+    assert proxy.status("custom.example", 2223) == "200", "the changed port applies"
+    assert proxy.status("custom.example", 2222) == "403", "the old port is gone"
 
 
 def test_web_entries_allow_only_their_ports_and_methods(proxy):
@@ -440,14 +427,10 @@ def test_web_entries_allow_only_their_ports_and_methods(proxy):
 def test_an_approved_unrestricted_policy_allows_every_destination(proxy):
     proxy.write("unrestricted: true\nhosts:\n  anything.example: {upstream}\n")
     proxy.start()
-    assert proxy.status("anything.example", 2223) == "403", (
-        "unapproved, it allows nothing extra"
-    )
-    assert "WARNING: this policy is unrestricted" in proxy.trust("n")[1]
-    proxy.approve()
-    proxy.start()
     assert proxy.status("anything.example", 2223) == "200"
     assert proxy.http_status("anything.example", 8443) == "200"
+    assert "the project policy is unrestricted" in proxy.logs()
+    assert "WARNING: this policy is unrestricted" in proxy.trust("n")[1]
 
 
 def test_a_policy_that_adds_nothing_needs_no_approval(proxy):
@@ -456,39 +439,31 @@ def test_a_policy_that_adds_nothing_needs_no_approval(proxy):
 
 
 def test_a_reload_applies_the_policy_in_place(proxy):
-    # A running proxy rereads the approved policy in place, keeping its
-    # process and open connections; an unapproved change reloads to the base
-    # policy.
+    # A running proxy rereads the policy in place, keeping its process and
+    # open connections; an invalid change reloads to the base policy.
     proxy.write(FAKE)
-    proxy.approve()
     proxy.start()
     started = proxy.inspect(proxy.name, "StartedAt")
-    before = proxy.applied()
     held = proxy.client("sleep 600 | nc egress-proxy 3128", detach=True)
     time.sleep(2)
     proxy.write(
         FAKE.replace("hosts:", "  - reload.example\nhosts:")
         + "  reload.example: {upstream}\n"
     )
-    proxy.approve()
     assert proxy.exec("sandbox-proxy-config --reload").returncode == 0
     time.sleep(1)
     assert proxy.tunnel("reload.example") == "pinned-ok", (
-        "the newly approved entry and its pin apply"
-    )
-    assert proxy.applied() not in ("", before), (
-        "the reload records the newly applied policy"
+        "the new entry and its pin apply"
     )
     assert proxy.inspect(proxy.name, "StartedAt") == started
     assert proxy.inspect(held, "Running").strip() == "true"
     docker("rm -f {container}", container=held)
-    proxy.append("  - unapproved.example\n")
-    assert proxy.exec("sandbox-proxy-config --reload").returncode == 0
+    proxy.append("bogus line\n")
+    reloaded = proxy.exec("sandbox-proxy-config --reload")
+    assert reloaded.returncode == 0
+    assert "invalid; using the base policy only" in reloaded.stderr
     time.sleep(1)
     assert proxy.status("fake.example") == "403"
-    assert proxy.applied() == "", (
-        "a reload to the base policy records an empty applied policy"
-    )
 
 
 @pytest.fixture

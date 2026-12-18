@@ -1,6 +1,5 @@
 # Base egress policy built into the session proxy image. Every project gets
-# these names; a project adds its own in .sandbox/egress-policy.yaml, which
-# applies only after it is approved with the trust command.
+# these names; a project adds its own in .sandbox/egress-policy.yaml.
 https:
   - .openai.com
   - .chatgpt.com

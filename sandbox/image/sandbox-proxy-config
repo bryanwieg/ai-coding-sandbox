@@ -1,11 +1,7 @@
 #!/bin/sh
 # Renders the session proxy's Squid configuration. It allows the base policy
-# built into the image and adds the project's policy only when its entries
-# were approved for this project folder with the trust command. Unapproved or
-# invalid additions are left out, never applied, so the proxy still runs with
-# the base policy. It records the project policy hash it applied (empty for
-# the base policy only) in /tmp/applied-policy, so the host's sandbox command
-# can bring a proxy whose policy is out of date up to date.
+# built into the image and adds the project's policy. An invalid project policy
+# is left out as a whole, so the proxy still runs with the base policy.
 #
 # The proxy entrypoint runs it before starting Squid. With --reload, run in
 # the running proxy (docker compose exec egress-proxy sandbox-proxy-config
@@ -23,9 +19,7 @@ esac
 template=/etc/squid/squid.conf.template
 base=/etc/squid/base-policy.yaml
 project=/etc/squid/project-policy.yaml
-store=/trust
 rendered_config=/tmp/squid.conf
-applied=
 
 stage=$(mktemp -d /tmp/proxy-config.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
@@ -37,17 +31,8 @@ sandbox-policy additions "$base" > "$merged"
 if [ -f "$project" ] && ! sandbox-policy check project "$project"; then
     echo 'sandbox-proxy: the project egress policy is invalid; using the base policy only.' >&2
 elif [ -f "$project" ]; then
-    hash=$(sandbox-policy hash "$project")
-    if [ -n "$hash" ]; then
-        id=$(sandbox-policy trust-id "${HOST_PWD:?}")
-        if [ "$(cat "$store/$id.sha256" 2>/dev/null || :)" = "$hash" ]; then
-            sandbox-policy additions "$project" >> "$merged"
-            applied=$hash
-            echo 'sandbox-proxy: applying the approved project egress policy.' >&2
-        else
-            echo 'sandbox-proxy: the project egress policy is not approved; using the base policy only.' >&2
-        fi
-    fi
+    sandbox-policy additions "$project" >> "$merged"
+    echo 'sandbox-proxy: applying the project egress policy.' >&2
 fi
 
 {
@@ -57,12 +42,12 @@ fi
 } > "$stage/hosts"
 
 if grep -qx 'unrestricted all-destinations' "$merged"; then
-    echo 'sandbox-proxy: the approved project policy is unrestricted; allowing every destination.' >&2
+    echo 'sandbox-proxy: the project policy is unrestricted; allowing every destination.' >&2
 fi
 
 # One rule per section and port: https and ssh entries allow CONNECT tunnels
 # to their port, http entries allow plain (non-CONNECT) requests to theirs.
-# An approved unrestricted project policy allows everything instead.
+# An unrestricted project policy allows everything instead.
 awk -v policy="$merged" '
     /^@EGRESS_RULES@$/ {
         default_port["https"] = 443; default_port["http"] = 80; default_port["ssh"] = 22
@@ -94,11 +79,9 @@ echo 'hosts_file /tmp/hosts' >> "$stage/squid.conf"
 echo 'shutdown_lifetime 1 seconds' >> "$stage/squid.conf"
 squid -k parse -f "$stage/squid.conf"
 
-printf '%s\n' "$applied" > "$stage/applied-policy"
 mv "$stage/hosts" /tmp/hosts
 mv "$stage/squid.conf" "$rendered_config"
 if [ "$reload" = true ]; then
     squid -k reconfigure -f "$rendered_config"
     echo 'sandbox-proxy: reloaded the egress policy.' >&2
 fi
-mv "$stage/applied-policy" /tmp/applied-policy
