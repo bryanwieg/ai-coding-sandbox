@@ -26,13 +26,17 @@ STUBS = SANDBOX / "tests" / "stubs"
 COMPOSE = "compose --env-file .sandbox/env"
 UNLOCK = f"{COMPOSE} run --rm ssh-unlock --if-needed "
 LAUNCH = f"{COMPOSE} run --rm "
-AGENT = "--pull never --label ai-coding-sandbox.client=ID "
+AGENT = "--pull missing --build --label ai-coding-sandbox.client=ID "
 STATUS = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle status"
 STOP = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle stop"
 POLL = (
     f"{COMPOSE} ps -q --status running lifecycle egress-proxy docker publish ssh-agent"
 )
 ALL = f"{COMPOSE} --profile *"
+IMAGES = (
+    "image ls --no-trunc --digests --format {{.ID}} {{.Tag}} {{.Digest}} "
+    "ghcr.io/bryanwieg/ai-coding-sandbox"
+)
 PLAIN = f"{LAUNCH}{AGENT}claude "
 WAITING = (
     "sandbox: waiting for this project's previous session group to stop, "
@@ -114,6 +118,13 @@ def fn(request, outside_tmp):
     return Functions(request.param, outside_tmp)
 
 
+@pytest.fixture
+def ssh(fn):
+    """Turns SSH on for the project: the prefix sets the profile in the shell."""
+    (fn.project / ".sandbox" / "ssh").mkdir()
+    return "COMPOSE_PROFILES=docker,ssh "
+
+
 # The installer.
 
 
@@ -162,35 +173,36 @@ def test_home_is_never_initialized(fn):
     assert "sandbox-init-config" not in result.stdout.splitlines()
 
 
-def test_launch_prepares_images_quietly_and_checks_the_group(fn):
-    """A launch checks the group on both sides of the unlock, and cleans up by
-    the same label before pruning."""
-    result = fn.run("SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox claude")
+def test_launch_prepares_images_quietly_and_checks_the_group(fn, ssh):
+    """With SSH on, a launch prepares images before the unlock, checks the
+    group on both sides of it, and cleans up by the same label; unchanged
+    images run no prune."""
+    result = fn.run(f"{ssh}SANDBOX_TEST_STATE=active sandbox claude")
     assert result.stderr == ""
     assert "preparing image" not in result.stdout
     log = fn.lines()
     launch = re.compile(
-        r".* run --rm --pull never --label ai-coding-sandbox.client=([0-9.]*) claude"
+        r".* run --rm --pull missing --build --label ai-coding-sandbox.client=([0-9.]*) claude"
     )
     clients = [m.group(1) for line in log if (m := launch.fullmatch(line))]
     assert len(clients) == 1
     client = clients[0]
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", client)
     assert log == [
+        IMAGES,
         f"{COMPOSE} pull --quiet --policy missing --include-deps --ignore-buildable claude",
         f"{COMPOSE} build --quiet --with-dependencies claude",
         STATUS,
-        f"{COMPOSE} config --services",
         UNLOCK.strip(),
         STATUS,
-        f"{LAUNCH}--pull never --label ai-coding-sandbox.client={client} claude",
+        f"{LAUNCH}--pull missing --build --label ai-coding-sandbox.client={client} claude",
         f"ps -aq --filter label=ai-coding-sandbox.client={client}",
-        f"{COMPOSE} config --images",
+        IMAGES,
     ]
 
 
-def test_failed_image_preparation_shows_its_output(fn):
-    result = fn.run("SANDBOX_TEST_FAIL=pull sandbox")
+def test_failed_image_preparation_shows_its_output(fn, ssh):
+    result = fn.run(f"{ssh}SANDBOX_TEST_FAIL=pull sandbox")
     assert result.returncode == 50
     assert result.stdout == ""
     errors = result.stderr.splitlines()
@@ -202,7 +214,7 @@ def test_failed_image_preparation_shows_its_output(fn):
 def test_short_sessions_wait_for_the_idle_group(fn):
     """With no broker neither wait polls. The second short session sees the
     first group's idle state and launches once its containers exit."""
-    fn.set_states("absent", "absent", "idle", "idle")
+    fn.set_states("absent", "idle")
     result = fn.run(
         "SANDBOX_TEST_RUNNING=1; export SANDBOX_TEST_RUNNING; sandbox claude && sandbox codex"
     )
@@ -216,14 +228,14 @@ def test_short_sessions_wait_for_the_idle_group(fn):
     first_launch = next(
         i
         for i, line in enumerate(log)
-        if re.search(r" run --rm --pull never --label .* claude$", line)
+        if re.search(r" run --rm --pull missing --build --label .* claude$", line)
     )
     assert log.index(POLL) > first_launch
 
 
-def test_wait_during_ssh_preparation_unlocks_again(fn):
+def test_wait_during_ssh_preparation_unlocks_again(fn, ssh):
     fn.set_states("active", "idle")
-    result = fn.run("SANDBOX_TEST_SSH=1 sandbox")
+    result = fn.run(f"{ssh}sandbox")
     assert result.stderr.rstrip("\n") == WAITING
     log = fn.lines()
     assert log.count(UNLOCK.strip()) == 2
@@ -232,9 +244,9 @@ def test_wait_during_ssh_preparation_unlocks_again(fn):
     assert log[polls[0] + 1] == UNLOCK.strip()
 
 
-def test_group_gone_before_second_status_check(fn):
+def test_group_gone_before_second_status_check(fn, ssh):
     fn.set_states("active", "absent")
-    assert fn.run("SANDBOX_TEST_SSH=1 sandbox").returncode == 0
+    assert fn.run(f"{ssh}sandbox").returncode == 0
     pattern = re.compile(r"sandbox-lifecycle status$|ssh-unlock --if-needed$| --label ")
     seen = [
         re.sub(r" --label .*$", " --label", line)
@@ -246,12 +258,12 @@ def test_group_gone_before_second_status_check(fn):
         UNLOCK.strip(),
         STATUS,
         UNLOCK.strip(),
-        f"{LAUNCH}--pull never --label",
+        f"{LAUNCH}--pull missing --build --label",
     ]
 
 
 def test_group_made_joinable_while_waiting(fn):
-    fn.set_states("idle", "active", "active")
+    fn.set_states("idle", "active")
     result = fn.run("SANDBOX_TEST_RUNNING=40 sandbox")
     assert result.stderr.rstrip("\n") == WAITING
     log = fn.lines()
@@ -280,11 +292,18 @@ def test_wait_is_bounded_when_broker_disappears(fn, failure):
 
 
 def test_client_left_behind_is_removed(fn):
-    result = fn.run("SANDBOX_TEST_LEFT=c9 sandbox")
+    """With SSH off, the agent's run is the only Compose call after the status
+    check; a run that brought an image prunes after the cleanup."""
+    result = fn.run("SANDBOX_TEST_LEFT=c9 SANDBOX_TEST_PULLED=1 sandbox")
     assert "client left behind" in result.stderr
-    assert fn.lines()[-3:] == [
+    assert [re.sub(r"client=[0-9.]+", "client=ID", line) for line in fn.lines()] == [
+        IMAGES,
+        STATUS,
+        PLAIN.strip(),
+        "ps -aq --filter label=ai-coding-sandbox.client=ID",
         "stop -t 15 c9",
         "rm -f c9",
+        IMAGES,
         f"{COMPOSE} config --images",
     ]
     assert list(fn.tmp.iterdir()) == []
@@ -379,9 +398,16 @@ def test_launch_commands(fn, script, expected):
 
 
 def test_failed_step_launches_nothing(fn):
-    result = fn.run("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=config sandbox codex")
-    assert result.returncode == 41
+    """With SSH off, a failed pull fails the agent's run, whose output shows;
+    the client cleanup still runs and the listing taken after it fails runs no
+    prune."""
+    result = fn.run("SANDBOX_TEST_FAIL=pull sandbox codex")
+    assert result.returncode == 50
     assert "codex" not in result.stdout.splitlines()
+    assert "pulling image failed" in result.stderr.splitlines()
+    log = fn.lines()
+    assert log[-2].startswith("ps -aq --filter label=ai-coding-sandbox.client=")
+    assert log[-1] == IMAGES
 
 
 # Pruning released images.
@@ -392,7 +418,7 @@ RELEASED = "ghcr.io/bryanwieg/ai-coding-sandbox@sha256:aaa ghcr.io/bryanwieg/ai-
 def test_session_end_removes_unused_untagged_images(fn):
     """Untagged released images that neither the project nor a container uses
     go; tagged ones stay."""
-    result = fn.run(f"SANDBOX_TEST_IMAGES='{RELEASED}' sandbox")
+    result = fn.run(f"SANDBOX_TEST_IMAGES='{RELEASED}' SANDBOX_TEST_PULLED=1 sandbox")
     assert fn.removed.read_text().split() == [
         "ghcr.io/bryanwieg/ai-coding-sandbox@sha256:ccc"
     ]
@@ -552,7 +578,7 @@ def test_launch_updates_then_reruns_before_pulling(fn, installed):
     assert installed.holds(installed.changed)
     log = fn.lines()
     first_pull = next(
-        i for i, line in enumerate(log) if "pull --quiet --policy missing" in line
+        i for i, line in enumerate(log) if " --pull missing --build " in line
     )
     assert log.index("updated-launcher") < first_pull
 

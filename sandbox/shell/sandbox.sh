@@ -58,7 +58,8 @@ Commands:
   sandbox-stop                    Stop this project's sessions and services
   sandbox-status                  Show this project's session group status
   sandbox-prune                   Remove sandbox images a newer release replaced;
-                                  runs after every Claude or Codex session
+                                  runs after a Claude or Codex session that
+                                  changed the local sandbox images
   sandbox -h, --help              Show this help without starting Docker
 
 Example (run on your machine):
@@ -123,19 +124,20 @@ HELP
     local sandbox_status=0
     case "$1" in
         claude|codex)
-            local sandbox_services sandbox_ssh=0 sandbox_group_needs_unlock
+            local sandbox_group_needs_unlock sandbox_images sandbox_images_after sandbox_listed=1
             _sandbox_check_state || return
             _sandbox_copy_policy
-            _sandbox_prepare_images "$1" || return
-            _sandbox_wait_for_group || return
-            sandbox_services=$(docker compose --env-file .sandbox/env config --services) || return
-            if printf '%s\n' "$sandbox_services" | grep -Fxq ssh-agent; then
-                sandbox_ssh=1
+            sandbox_images=$(_sandbox_released_images) || sandbox_listed=0
+            if _sandbox_ssh_enabled; then
+                _sandbox_prepare_images "$1" || return
+                _sandbox_wait_for_group || return
                 docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
-            fi
-            _sandbox_wait_for_group || return
-            if [ "$sandbox_group_needs_unlock" = 1 ] && [ "$sandbox_ssh" = 1 ]; then
-                docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
+                _sandbox_wait_for_group || return
+                if [ "$sandbox_group_needs_unlock" = 1 ]; then
+                    docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
+                fi
+            else
+                _sandbox_wait_for_group || return
             fi
 
             local sandbox_shell sandbox_client sandbox_marker
@@ -159,12 +161,17 @@ HELP
                 fi
                 _sandbox_watch "$sandbox_shell" "$sandbox_compose_pid" "$sandbox_marker" "$sandbox_client" || exit 1
                 if [ "$#" -eq 1 ]; then export HERDR_AGENT="${HERDR_AGENT-$1}"; fi
-                exec docker compose --env-file .sandbox/env run --rm --pull never \
+                exec docker compose --env-file .sandbox/env run --rm --pull missing --build \
                     --label "ai-coding-sandbox.client=$sandbox_client" "$@"
             ) || sandbox_status=$?
             _sandbox_stop_client "$sandbox_client"
             rm -f "$sandbox_marker"
-            sandbox-prune
+            # Prune loads the Compose file, so it runs only when the launch
+            # pulled or replaced a released image.
+            if [ "$sandbox_listed" = 1 ] && sandbox_images_after=$(_sandbox_released_images) &&
+                [ "$sandbox_images_after" != "$sandbox_images" ]; then
+                sandbox-prune
+            fi
             ;;
         *)
             docker compose --env-file .sandbox/env run --rm "$@" || sandbox_status=$?
@@ -243,7 +250,30 @@ _sandbox_policy_changes() {
         }
     ' "$1" "$2"
 }
-# Pull and build before anything starts the broker's startup window.
+# SSH is on when the effective COMPOSE_PROFILES, the shell's value else the
+# line in .sandbox/env, lists ssh or *, and .sandbox/ssh exists. The env line
+# is read as text, never sourced.
+_sandbox_ssh_enabled() {
+    local sandbox_profiles
+    [ -e .sandbox/ssh ] || return 1
+    if [ "${COMPOSE_PROFILES+x}" = x ]; then
+        sandbox_profiles=$COMPOSE_PROFILES
+    else
+        sandbox_profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' .sandbox/env 2>/dev/null | tail -n 1) || return 1
+    fi
+    sandbox_profiles=$(printf '%s' "$sandbox_profiles" | tr -d "\"' ")
+    case ",$sandbox_profiles," in
+        *,ssh,*|*,\*,*) return 0 ;;
+    esac
+    return 1
+}
+# The local images of the released repository, as sandbox-prune lists them.
+_sandbox_released_images() {
+    docker image ls --no-trunc --digests --format '{{.ID}} {{.Tag}} {{.Digest}}' \
+        ghcr.io/bryanwieg/ai-coding-sandbox 2>/dev/null
+}
+# With SSH on, pull and build before ssh-unlock starts the broker's startup
+# window; Compose's output shows only on failure.
 _sandbox_prepare_images() {
     local sandbox_output sandbox_result
     if sandbox_output=$(docker compose --env-file .sandbox/env pull --quiet --policy missing --include-deps --ignore-buildable "$1" 2>&1) &&
@@ -458,8 +488,7 @@ sandbox-prune() {
         sandbox_keep=$sandbox_keep$(printf '\n'; printf '%s\n' "$sandbox_containers" |
             xargs docker inspect --format '{{.Image}}' 2>/dev/null) || return 0
     fi
-    sandbox_candidates=$(docker image ls --no-trunc --digests \
-        --format '{{.ID}} {{.Tag}} {{.Digest}}' "$sandbox_repository" 2>/dev/null) || return 0
+    sandbox_candidates=$(_sandbox_released_images) || return 0
     while read -r sandbox_id sandbox_tag sandbox_digest; do
         { [ -n "$sandbox_id" ] && [ "$sandbox_tag" = '<none>' ]; } || continue
         case "$sandbox_digest" in sha256:*) ;; *) continue ;; esac
