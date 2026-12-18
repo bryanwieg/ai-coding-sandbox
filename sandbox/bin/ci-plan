@@ -188,7 +188,7 @@ def needs_rebase(args):
             file=sys.stderr,
         )
         # Not 1, which main() returns for an error, so callers need no stderr match.
-        return 3
+        return ci_merge.REBASE_NEEDED
     return 0
 
 
