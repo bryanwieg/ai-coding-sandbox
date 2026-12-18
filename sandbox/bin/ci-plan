@@ -238,6 +238,12 @@ def image_argument(value):
     return value
 
 
+def revision_argument(value):
+    if value.startswith("-"):
+        raise argparse.ArgumentTypeError("must not begin with '-'")
+    return value
+
+
 def days_argument(value):
     if not value.isdigit():
         raise argparse.ArgumentTypeError("must be a non-negative integer")
@@ -249,7 +255,7 @@ def parser():
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("groups").set_defaults(run=groups)
     command = commands.add_parser("image-hash")
-    command.add_argument("rev", nargs="?", default="HEAD")
+    command.add_argument("rev", nargs="?", default="HEAD", type=revision_argument)
     command.set_defaults(run=image_hash)
     commands.add_parser("targets").set_defaults(run=targets)
     command = commands.add_parser("candidates")
@@ -257,8 +263,8 @@ def parser():
     command.add_argument("hash", type=hash_argument)
     command.set_defaults(run=candidates)
     command = commands.add_parser("needs-rebase")
-    command.add_argument("head")
-    command.add_argument("main", nargs="?", default="origin/main")
+    command.add_argument("head", type=revision_argument)
+    command.add_argument("main", nargs="?", default="origin/main", type=revision_argument)
     command.set_defaults(run=needs_rebase)
     command = commands.add_parser("stale-candidates")
     command.add_argument("--days", type=days_argument, default=14)
@@ -268,11 +274,7 @@ def parser():
 
 
 def main():
-    root = parser()
-    args = root.parse_args()
-    revisions = [getattr(args, name, None) for name in ("rev", "head", "main")]
-    if any(rev and rev.startswith("-") for rev in revisions):
-        root.error("a revision must not begin with '-'")
+    args = parser().parse_args()
     try:
         return args.run(args)
     except PlanError as error:
