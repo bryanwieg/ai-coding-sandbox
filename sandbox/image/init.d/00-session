@@ -54,6 +54,23 @@ for name in env agent.env; do
     fi
 done
 
+state=$project/.sandbox/state
+copy=$state/egress-policy.yaml
+if [ -L "$state" ] || { [ -e "$state" ] && [ ! -d "$state" ]; }; then
+    refuse ".sandbox/state must be a real folder, not a link or a file." \
+        'Run: rm -r .sandbox/state'
+fi
+if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -f "$copy" ]; }; then
+    refuse ".sandbox/state/egress-policy.yaml must be a regular file, not a link or a folder." \
+        'Run: rm -r .sandbox/state/egress-policy.yaml'
+fi
+# Agents write the project's index, so a tracked path here could carry a policy.
+tracked=$(git -c safe.directory="$project" -C "$project" ls-files -- .sandbox/state 2>/dev/null || true)
+if [ -n "$tracked" ]; then
+    refuse 'Git tracks a path under .sandbox/state, which holds only the untracked policy copy.' \
+        'Run: git rm -r --cached .sandbox/state, then commit.'
+fi
+
 key_dir=${SANDBOX_SSH_KEY_DIR:-}
 key_dir=${key_dir%/}
 for exposed_root in "$host_pwd" "$reference"; do
@@ -65,34 +82,15 @@ for exposed_root in "$host_pwd" "$reference"; do
             ;;
     esac
 done
-# The retired run-sandbox launcher kept keys in the workspace's ssh-keys/ and
-# hid it from agents; sessions do not, so private keys there must move. A
-# leftover .gitkeep and public keys are harmless.
-for exposed_root in "$project" /reference; do
-    if [ -d "$exposed_root/ssh-keys" ]; then
-        exposed=$(find "$exposed_root/ssh-keys" -mindepth 1 ! -name .gitkeep ! -name '*.pub' -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')
-        if [ -n "$exposed" ]; then
-            refuse "$exposed_root/ssh-keys holds files that this session could read: $exposed" \
-                'Move the private keys to ~/.config/ai-coding-sandbox/ssh-keys (or SANDBOX_SSH_KEY_DIR).'
-        fi
-    fi
-done
 
 policy=$project/.sandbox/egress-policy.yaml
 if [ -f "$policy" ]; then
     if ! sandbox-policy check project "$policy" 2>/dev/null; then
         warn 'the project egress policy is invalid, so only the base policy applies.' \
-            "Check it with: $compose run --rm trust"
-    else
-        hash=$(sandbox-policy hash "$policy")
-        id=$(sandbox-policy trust-id "$host_pwd")
-        if [ -n "$hash" ] && [ "$(cat "/run/sandbox-trust/$id.sha256" 2>/dev/null || :)" != "$hash" ]; then
-            warn 'the project egress policy is not approved, so only the base policy applies.' \
-                "Review and approve it with: $compose run --rm trust"
-        elif sandbox-policy additions "$policy" | grep -qx 'unrestricted all-destinations'; then
-            warn 'the project egress policy is unrestricted: the proxy allows every destination.' \
-                'Remove "unrestricted_out: true" from .sandbox/egress-policy.yaml to restore the allowlist.'
-        fi
+            'Find the errors with: sandbox-policy check project .sandbox/egress-policy.yaml'
+    elif sandbox-policy additions "$policy" | grep -qx 'unrestricted all-destinations'; then
+        warn 'the project egress policy is unrestricted: the proxy allows every destination.' \
+            'Remove "unrestricted_out: true" from .sandbox/egress-policy.yaml to restore the allowlist.'
     fi
 fi
 

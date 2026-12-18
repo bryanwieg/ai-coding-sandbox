@@ -1,6 +1,6 @@
 name: Distro refresh
 
-# The distro package installs of the base (apt) and session-ssh-agent (apk)
+# The distro package installs of the base (apt) and session-tools (apk)
 # images read the stamp sandbox/distro-refresh, so a new date rebuilds those
 # layers and the ones after them in their stages, and nothing else. Weekly,
 # when no distro-refresh/* branch exists, this writes today's UTC date to

@@ -247,8 +247,6 @@ jobs:
               test "$CODEX_HOME" = /home/agent/.codex
               test "$CODEX_BUILD_SANDBOX" = danger-full-access
               test "$CLAUDE_BUILD_PERMISSIONS" = bypassPermissions
-              test "$(readlink /home/claude)" = /home/agent
-              test "$(readlink /home/codex)" = /home/agent
               test "$DISABLE_AUTOUPDATER" = 1
               test "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 1
               test "$ENABLE_CLAUDEAI_MCP_SERVERS" = false
@@ -276,14 +274,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # compose.dev.yaml names no image for the init target.
       - name: Tag the candidates under the development image names
         env:
           REFS: ${{ needs.images.outputs.refs }}
         run: |
           set -euo pipefail
           while read -r _ name ref; do
-            [ "$name" != init ] || continue
             docker pull --quiet "$ref"
             docker tag "$ref" "ai-coding-sandbox-dev:$name"
           done <<< "$REFS"

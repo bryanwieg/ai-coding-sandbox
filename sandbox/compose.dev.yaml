@@ -20,31 +20,15 @@ services:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
-  claude-state-init:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
   codex:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
-  codex-state-init:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
-  migrate-claude-state:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
-  migrate-codex-state:
+  state-init:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
   egress-proxy:
-    <<: *dev
-    image: ai-coding-sandbox-dev:proxy
-    build: {context: ., target: session-proxy}
-  trust:
     <<: *dev
     image: ai-coding-sandbox-dev:proxy
     build: {context: ., target: session-proxy}
@@ -54,13 +38,13 @@ services:
     build: {context: ., target: session-daemon}
   publish:
     <<: *dev
-    image: ai-coding-sandbox-dev:forwarder
-    build: {context: ., target: session-forwarder}
+    image: ai-coding-sandbox-dev:tools
+    build: {context: ., target: session-tools}
   ssh-agent:
     <<: *dev
-    image: ai-coding-sandbox-dev:ssh-agent
-    build: {context: ., target: session-ssh-agent}
+    image: ai-coding-sandbox-dev:tools
+    build: {context: ., target: session-tools}
   ssh-unlock:
     <<: *dev
-    image: ai-coding-sandbox-dev:ssh-agent
-    build: {context: ., target: session-ssh-agent}
+    image: ai-coding-sandbox-dev:tools
+    build: {context: ., target: session-tools}

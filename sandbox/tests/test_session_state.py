@@ -1,9 +1,7 @@
 """The session state services and entrypoint, in the agent base image:
-sandbox-initialize-state's if-needed ownership, sandbox-migrate-state copying
-old state only into empty volumes, and the entrypoint's broker membership and
-Docker variables."""
+sandbox-initialize-state's if-needed ownership, and the entrypoint's broker
+membership and Docker variables."""
 
-import json
 import os
 import subprocess
 
@@ -61,7 +59,7 @@ def as_root(script):
     args = docker_args(
         "run --rm --user 0:0 --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER"
         " --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true --network none"
-        " --tmpfs /state --tmpfs /from --tmpfs /to --tmpfs /certs:mode=0755 --tmpfs /cache"
+        " --tmpfs /state --tmpfs /certs:mode=0755 --tmpfs /cache"
         " --entrypoint sh {image} -c {script}",
         image=IMAGE,
         script=script,
@@ -133,106 +131,11 @@ def session(label, command, detach=False, **values):
             "7777:7777\n7777:7777\n4321",
             id="cache volume ownership",
         ),
-        pytest.param(
-            "mkdir -p /to/codex && SANDBOX_STATE_OWNER=7777:7777 sandbox-migrate-state",
-            "No old codex state to migrate.\nMigration finished: 0 volume(s) changed.",
-            id="migration handles only the mounted agent",
-        ),
     ],
 )
 def test_state_initialization(image, script, expected):
     output, status = as_root(script)
     assert (output.strip(), status) == (expected, 0)
-
-
-def test_migration_copies_old_state_with_its_paths_and_modes(image):
-    demo = "claude/projects/-workspace-src-demo"
-    output, status = as_root(
-        f"""mkdir -p /from/{demo} /from/codex /to/claude /to/codex &&
-        echo memory > /from/{demo}/MEMORY.md && chmod 600 /from/{demo}/MEMORY.md &&
-        chown -R 1000:1000 /from/claude && SANDBOX_STATE_OWNER=7777:7777 sandbox-migrate-state &&
-        stat -c "%u:%g %a" /to/{demo}/MEMORY.md && cat /to/{demo}/MEMORY.md"""
-    )
-    assert status == 0, output
-    lines = output.splitlines()
-    for line in (
-        "Migrated the claude state.",
-        "No old codex state to migrate.",
-        "7777:7777 600",
-        "memory",
-    ):
-        assert line in lines, output
-
-
-def test_migration_leaves_a_volume_with_state_unchanged(image):
-    output, _ = as_root(
-        """mkdir -p /from/claude /to/claude /to/codex && echo old > /from/claude/a && echo new > /to/claude/a &&
-        SANDBOX_STATE_OWNER=7777:7777 sandbox-migrate-state && cat /to/claude/a"""
-    )
-    assert "already has state" in output
-    assert output.splitlines()[-1] == "new"
-
-
-def test_merge_adds_missing_state_without_overwriting(image):
-    # A merge adds missing conversations, memory and history, never overwrites
-    # a file, keeps the current settings, and names what it leaves out.
-    project = "claude/projects/-workspace-a"
-    old_history = "".join(
-        json.dumps(entry) + "\\n"
-        for entry in (
-            {"display": "b", "timestamp": 2},
-            {"display": "a", "timestamp": 1},
-        )
-    )
-    new_history = "".join(
-        json.dumps(entry) + "\\n"
-        for entry in (
-            {"display": "c", "timestamp": 3},
-            {"display": "a", "timestamp": 1},
-        )
-    )
-    output, status = as_root(
-        f"""mkdir -p /from/{project}/memory /from/claude/skills/old-skill /to/{project} /to/codex &&
-        echo old-session > /from/{project}/s1.jsonl && echo old-memory > /from/{project}/memory/MEMORY.md &&
-        echo old-copy > /from/{project}/s2.jsonl && echo current > /to/{project}/s2.jsonl &&
-        echo old-settings > /from/claude/settings.json && echo current-settings > /to/claude/settings.json &&
-        printf '{old_history}' > /from/claude/history.jsonl && printf '{new_history}' > /to/claude/history.jsonl &&
-        chown -R 1000:1000 /from/claude &&
-        SANDBOX_STATE_OWNER=7777:7777 SANDBOX_MIGRATE_MODE=merge sandbox-migrate-state &&
-        cat /to/{project}/s1.jsonl /to/{project}/memory/MEMORY.md /to/{project}/s2.jsonl /to/claude/settings.json &&
-        jq -r .display /to/claude/history.jsonl | tr -d "\\n" && echo &&
-        stat -c %u:%g /to/{project}/memory/MEMORY.md"""
-    )
-    assert status == 0, output
-    lines = output.splitlines()
-    for line in (
-        "projects: added 2 file(s), kept 1 existing.",
-        "History: 3 prompt(s).",
-        "old-session",
-        "old-memory",
-        "current",
-        "current-settings",
-        "abc",
-        "7777:7777",
-    ):
-        assert line in lines, output
-    assert "Not merged: skills/ (old-skill" in output
-    assert "old-copy" not in lines
-
-
-def test_an_unreadable_history_leaves_the_current_history(image):
-    setup = """mkdir -p /from/claude /to/claude && echo x > /from/claude/a && echo y > /to/claude/a &&
-        printf '{"display":"y"}\\n' > /to/claude/history.jsonl"""
-    output, _ = as_root(
-        f"""{setup} && printf 'not json\\n{{"display":"x"}}\\n' > /from/claude/history.jsonl &&
-        SANDBOX_STATE_OWNER=1:1 SANDBOX_MIGRATE_MODE=merge sandbox-migrate-state; cat /to/claude/history.jsonl"""
-    )
-    assert '{"display":"y"}' in output.splitlines()
-    _, status = as_root(
-        f"""{setup} && printf 'not json\\n' > /from/claude/history.jsonl &&
-        SANDBOX_STATE_OWNER=1:1 SANDBOX_MIGRATE_MODE=merge sandbox-migrate-state"""
-    )
-    assert status != 0
 
 
 def test_sessions_without_a_daemon_clear_the_docker_variables(broker, label):

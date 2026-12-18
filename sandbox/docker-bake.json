@@ -16,38 +16,15 @@
   "group": {
     "default": {
       "targets": [
-        "init",
         "agent",
         "docker-daemon",
         "proxy",
-        "forwarder",
-        "ssh-agent",
+        "tools",
         "lifecycle"
       ]
     }
   },
   "target": {
-    "init": {
-      "context": "sandbox",
-      "dockerfile": "Dockerfile",
-      "target": "session-init",
-      "platforms": [
-        "linux/amd64"
-      ],
-      "labels": {
-        "org.opencontainers.image.source": "${SOURCE}",
-        "org.opencontainers.image.revision": "${REVISION}"
-      },
-      "tags": [
-        "${IMAGE}:candidate-${HASH}-init"
-      ],
-      "cache-from": [
-        "type=registry,ref=${IMAGE}:buildcache-init"
-      ],
-      "cache-to": [
-        "type=registry,ref=${IMAGE}:buildcache-init,mode=max"
-      ]
-    },
     "agent": {
       "context": "sandbox",
       "dockerfile": "Dockerfile",
@@ -111,48 +88,6 @@
         "type=registry,ref=${IMAGE}:buildcache-proxy,mode=max"
       ]
     },
-    "forwarder": {
-      "context": "sandbox",
-      "dockerfile": "Dockerfile",
-      "target": "session-forwarder",
-      "platforms": [
-        "linux/amd64"
-      ],
-      "labels": {
-        "org.opencontainers.image.source": "${SOURCE}",
-        "org.opencontainers.image.revision": "${REVISION}"
-      },
-      "tags": [
-        "${IMAGE}:candidate-${HASH}-forwarder"
-      ],
-      "cache-from": [
-        "type=registry,ref=${IMAGE}:buildcache-forwarder"
-      ],
-      "cache-to": [
-        "type=registry,ref=${IMAGE}:buildcache-forwarder,mode=max"
-      ]
-    },
-    "ssh-agent": {
-      "context": "sandbox",
-      "dockerfile": "Dockerfile",
-      "target": "session-ssh-agent",
-      "platforms": [
-        "linux/amd64"
-      ],
-      "labels": {
-        "org.opencontainers.image.source": "${SOURCE}",
-        "org.opencontainers.image.revision": "${REVISION}"
-      },
-      "tags": [
-        "${IMAGE}:candidate-${HASH}-ssh-agent"
-      ],
-      "cache-from": [
-        "type=registry,ref=${IMAGE}:buildcache-ssh-agent"
-      ],
-      "cache-to": [
-        "type=registry,ref=${IMAGE}:buildcache-ssh-agent,mode=max"
-      ]
-    },
     "lifecycle": {
       "context": "sandbox",
       "dockerfile": "Dockerfile",
@@ -172,6 +107,27 @@
       ],
       "cache-to": [
         "type=registry,ref=${IMAGE}:buildcache-lifecycle,mode=max"
+      ]
+    },
+    "tools": {
+      "context": "sandbox",
+      "dockerfile": "Dockerfile",
+      "target": "session-tools",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "labels": {
+        "org.opencontainers.image.source": "${SOURCE}",
+        "org.opencontainers.image.revision": "${REVISION}"
+      },
+      "tags": [
+        "${IMAGE}:candidate-${HASH}-tools"
+      ],
+      "cache-from": [
+        "type=registry,ref=${IMAGE}:buildcache-tools"
+      ],
+      "cache-to": [
+        "type=registry,ref=${IMAGE}:buildcache-tools,mode=max"
       ]
     }
   }

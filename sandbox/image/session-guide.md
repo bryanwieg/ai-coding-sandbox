@@ -29,7 +29,7 @@ A session is a set of Compose services, all from the sandbox's images:
   stops the group after the last session ends.
 - **`egress-proxy`**: the only service with an Internet uplink. Every request
   leaves through it, and it allows only the base policy plus the project's
-  approved additions.
+  additions.
 - **`docker`** (profile `docker`): the project's own rootless Docker daemon,
   reached at `DOCKER_HOST=tcp://docker:2376` with mutual TLS. Never the
   host's daemon.
@@ -37,9 +37,8 @@ A session is a set of Compose services, all from the sandbox's images:
   `SANDBOX_PUBLISH_*` slots from the user's machine to the session daemon.
 - **`ssh-agent`** (profile `ssh`): holds the user's unlocked SSH keys. This
   session gets only its socket (`SSH_AUTH_SOCK`), never the keys.
-- One-shot services the user runs on the host: `trust` (approves the egress
-  policy), `ssh-unlock` (loads SSH keys), and `*-state-init` (prepares
-  volumes before each start).
+- One-shot services run on the host: `ssh-unlock` (the user loads SSH keys)
+  and `state-init` (prepares the volumes before each start).
 
 Sessions of either agent in the same project share one session group.
 The broker starts first and stops the group's services shortly after the
@@ -51,7 +50,6 @@ last session ends.
 | --- | --- | --- |
 | Agent state | `~/.claude` and `~/.codex`, one volume each | Shared by all the user's projects and both agents; sign-ins, sessions, memory, settings, plugins, and the started agent's `gh` login (`GH_CONFIG_DIR`) |
 | `cache` | `/cache` | This project only, persists; Go's `GOPATH` and caches, VS Code's server, and other build caches; other entries age out and are capped (see Files) |
-| `trust` | `/run/sandbox-trust`, read-only | Approved policy hashes, written only by `trust` on the host |
 | `lifecycle` | `/run/sandbox-lifecycle`, read-only | The agent's socket to the broker, in a volume that persists with the project |
 | `docker-certs` | `/run/docker-certs`, read-only | The client certificate for the session daemon |
 | `ssh-socket` | `/run/ssh-agent`, read-only | The ssh-agent's socket |
@@ -97,8 +95,7 @@ The user's configuration for this project. It is mounted read-only into the
 session at `.sandbox` in the project (and into the proxy and daemon), so nothing
 in a session can change it. The user creates it once with
 `sandbox-init-config` and edits it on the host. Changes to it take effect at
-the next session start, except the egress policy, which the user can approve
-and reload into a running session.
+the next session start; the egress policy applies as described below.
 
 ### `env`
 
@@ -153,17 +150,17 @@ Destinations this project adds to the base policy. Sections, each a list of
   ports published in `env`.
 
 An entry allows only its own name and port; a leading dot (`.example.com`)
-also allows subdomains. Additions apply only once the user approves them
-with `trust`, which stores a hash of the entries in the `trust` volume;
-comments and layout do not affect it. An unapproved or invalid policy leaves
-the base policy alone in force, and the session start warns about it. To
-check approval from here:
+also allows subdomains. Each `sandbox` launch on the host prints the entries
+added and removed since the last launch and copies the file to
+`.sandbox/state/egress-policy.yaml`. The proxy applies that copy, or
+`.sandbox/egress-policy.yaml` when there is none, as with plain Compose without
+the launcher. A running proxy picks up a new copy within seconds, so an edit
+applies at the project's next launch without a restart. An invalid policy
+leaves the base policy alone in force, and the session start warns about it.
+To find its errors from here:
 
 ```sh
-policy=.sandbox/egress-policy.yaml
-sandbox-policy check project "$policy"
-test "$(sandbox-policy hash "$policy")" = \
-  "$(cat "/run/sandbox-trust/$(sandbox-policy trust-id "$HOST_PWD").sha256" 2>/dev/null)"
+sandbox-policy check project .sandbox/egress-policy.yaml
 ```
 
 The base list is `/usr/local/share/sandbox/base-policy.yaml`.
@@ -176,9 +173,9 @@ listed as `[name]:port` in `known_hosts`.
 
 ### `.gitignore` and sharing
 
-`.gitignore` keeps `env` and `agent.env` out of Git. The rest of `.sandbox/`
-(the policy and SSH settings) can be committed to share them with the
-project.
+`.gitignore` keeps `env` and `agent.env` out of Git, and `state/` holds its
+own `.gitignore` that ignores the whole folder. The rest of `.sandbox/` (the
+policy and SSH settings) can be committed to share them with the project.
 
 ## Tools
 
@@ -222,9 +219,9 @@ project.
   the VS Code Marketplace, GitLab, Docker Hub, GHCR and LSCR including
   subdomains, PyPI, the Go module proxy and checksum database, and a broad
   list of documentation, reference, Q&A and source code sites) plus the
-  project's approved `https` additions; plain HTTP only to names in the
+  project's `https` additions; plain HTTP only to names in the
   project's `http` list; and SSH to `gitlab.com` and to destinations in the
-  project's `ssh` list. A project the user approved as `unrestricted_out: true`
+  project's `ssh` list. A project policy with `unrestricted_out: true`
   allows every destination through the proxy; the session start warns when
   it is on. Treat that as the user's choice, not as license to send project
   data to destinations the task does not need.
@@ -234,7 +231,9 @@ project.
   (npm, Packagist, apt) are blocked unless the project's policy adds them,
   so installing those packages usually fails. Prefer the installed tools;
   when a task needs a package or another destination, tell the user which
-  name to add to `.sandbox/egress-policy.yaml`.
+  name to add to `.sandbox/egress-policy.yaml`, after which they launch a
+  session with `sandbox` (with plain Compose, after all the project's
+  sessions end).
 - A refused destination shows up as a 403 from the proxy or a failed
   `CONNECT` tunnel. That means the name is not allowed; do not retry it
   another way.
@@ -252,15 +251,14 @@ project.
     https:
       - docs.example.org
 
-  then approve it on the host (a running session picks it up at once):
-
-    docker compose --env-file .sandbox/env run --rm trust
+  then run `sandbox` again in this project; the running proxy applies it
+  within seconds.
   ```
 
   While waiting, use what is reachable: web search, the
   installed tools' `--help` and man pages, and sources on allowed hosts
   (GitHub, GitLab, PyPI, the Go module proxy). Say which source an answer
-  came from, and continue once the user confirms the host is approved.
+  came from, and fetch the page once a new session allows its host.
 - GitHub works over HTTPS with the GitHub CLI's stored sign-in; Git uses it
   automatically, and `git@github.com:` remotes are rewritten to HTTPS.
 
@@ -336,14 +334,9 @@ project.
   the project's `ssh` list, through the proxy and `SSH_AUTH_SOCK`. For a
   `name:port` entry, use `ssh -p port name` or the matching `Port` setting in
   `.sandbox/ssh/config`.
-- The host's optional `sandbox` command approves the egress policy, reloads
-  a running proxy whose policy is out of date, and unlocks SSH keys before
-  launching an agent, reusing already-unlocked keys. Direct Compose launches
-  require these steps manually. Neither workflow lets the agent approve
-  policy changes or load keys itself. To allow a blocked destination
-  mid-session, ask the user to add it to `.sandbox/egress-policy.yaml` and
-  run `sandbox-trust` on the host; the running proxy then reloads with it,
-  with no restart of the session.
+- The host's optional `sandbox` command unlocks SSH keys before launching an
+  agent, reusing already-unlocked keys. Direct Compose launches require this
+  step manually. Neither workflow lets the agent load keys itself.
 - Host keys come from `.sandbox/ssh/known_hosts`, which is read-only here,
   and an unknown or changed key fails instead of prompting. For a new host,
   `sandbox-ssh-hostkey <host>` (with `-p PORT` like `ssh`) prints the exact
@@ -354,7 +347,8 @@ project.
 
 - Check what this session has before planning around it: `SANDBOX_PROFILES`
   for Docker, ports and SSH; `DOCKER_HOST`; `SANDBOX_PUBLISH_PORTS`;
-  `ssh-add -l` for unlocked keys; the approval check above for the policy.
+  `ssh-add -l` for unlocked keys; `.sandbox/egress-policy.yaml` for the
+  project's egress additions.
 - Put anything that must execute (virtual environments, downloaded tools,
   build output) in the project or `/cache`, not `/tmp`, which is `noexec`.
   Prefer `/cache` for caches that should not land in the project.
@@ -427,8 +421,8 @@ Defaults for any project; the project's own instructions override them.
 Tell the user the exact command when a task needs one of these. Each runs on
 their machine, from the project folder:
 
-- Approve egress additions:
-  `docker compose --env-file .sandbox/env run --rm trust`
+- Allow a blocked host: add it to `.sandbox/egress-policy.yaml`, then end all
+  the project's sessions and start a new one.
 - Unlock SSH keys:
   `docker compose --env-file .sandbox/env run --rm ssh-unlock`
 - Change ports, profiles (for example `ssh`) or the reference root: edit

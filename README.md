@@ -36,16 +36,17 @@ Then, from a project's root folder:
 ```sh
 sandbox-init       # once: create .sandbox/ (settings, egress policy, SSH);
                    # sandbox does this for you (and stages it in a Git repo)
-sandbox            # approve egress, unlock SSH if enabled, start Claude Code
+sandbox            # unlock SSH if enabled, start Claude Code
 sandbox codex      # or Codex
-sandbox-trust      # review and approve egress; applies to running sessions at once
 sandbox-unlock     # manually unlock or reload SSH keys, when needed
-sandbox-prune      # remove superseded sandbox images; runs after each session
+sandbox-prune      # remove superseded sandbox images; runs after a launch
+                   # that may have brought new images
 ```
 
-`sandbox` prepares approval and SSH through Compose, then runs
-`docker compose --env-file .sandbox/env run --rm claude`. The functions are
-optional; direct Compose launches require manual approval and unlocking.
+`sandbox` copies the egress policy for the proxy, prepares SSH through
+Compose, then runs `docker compose --env-file .sandbox/env run --rm claude`.
+The functions are optional; direct Compose launches require manual SSH
+unlocking.
 Each agent signs itself and GitHub in on first use.
 Sign-ins, sessions, memory and plugins are shared by all projects.
 Each project's services start with its first session and stop shortly after
@@ -55,8 +56,8 @@ its last, and you can inspect or stop the group with `sandbox-status` or
 ## Documentation
 
 [`sandbox/README.md`](sandbox/README.md) covers project settings, the egress
-policy, Docker and published ports, SSH, authentication, plugins, migrating
-from the retired `run-sandbox` launcher, troubleshooting, releases, and
+policy, Docker and published ports, SSH, authentication, plugins,
+troubleshooting, releases, and
 developing the sandbox. Agents in a session get the sandbox's guide and rules
 from the image: [`sandbox/image/session-guide.md`](sandbox/image/session-guide.md)
 and [`sandbox/image/session-rules.md`](sandbox/image/session-rules.md).

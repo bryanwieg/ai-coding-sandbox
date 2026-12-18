@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from conftest import SANDBOX, docker_args, run, target_image, write_stub
+from conftest import docker_args, run, target_image, write_stub
 from lifecycle import Lifecycle, build
 
 pytestmark = [
@@ -18,7 +18,6 @@ pytestmark = [
 ]
 
 IMAGE = "ai-coding-sandbox-base:test"
-POLICY = SANDBOX / "image" / "sandbox-policy"
 STUBS = {
     "ssh-add": 'exit "${STUB_SSH:-0}"\n',
     "gh": 'case "$1 $2" in "auth status") exit "${STUB_GH:-0}" ;;'
@@ -40,8 +39,8 @@ def broker(label, run_id):
 
 
 class Session:
-    """A project below a reference root, its trust folder and the stubs, for
-    running one startup hook at a time."""
+    """A project below a reference root and the stubs, for running one startup
+    hook at a time."""
 
     def __init__(self, folder, broker, label):
         self.folder = folder
@@ -50,11 +49,10 @@ class Session:
         self.reference = folder / "reference"
         self.project = self.reference / "src" / "demo"
         self.sandbox = self.project / ".sandbox"
-        self.trust = folder / "trust"
         self.stubs = folder / "stubs"
         self.scratch = self.project / ".ai-scratchpad"
         self.cache = folder / "cache"
-        for path in (self.sandbox, self.trust, self.stubs, self.cache, folder / "keys"):
+        for path in (self.sandbox, self.stubs, self.cache, folder / "keys"):
             path.mkdir(parents=True)
         (self.sandbox / "env").touch(mode=0o600)
         for name, body in STUBS.items():
@@ -65,7 +63,7 @@ class Session:
         run options. Returns its status and combined output."""
         args = docker_args(
             "run --rm --label {label} --user {user} {mount} -v {reference} -v {project}"
-            " -v {sandbox} -w /workspace/demo -v {trust} -v {stubs} -v {auth}"
+            " -v {sandbox} -w /workspace/demo -v {stubs} -v {auth}"
             " -e SANDBOX_AGENT=codex -e PATH=/stubs:/usr/local/bin:/usr/bin:/bin"
             " -e SANDBOX_SESSION=1 -e SANDBOX_REFERENCE={reference_root}"
             " -e HOST_PWD={project_root} -e SANDBOX_SSH_KEY_DIR={keys}"
@@ -76,7 +74,6 @@ class Session:
             reference=f"{self.reference}:/reference:ro",
             project=f"{self.project}:/workspace/demo",
             sandbox=f"{self.sandbox}:/workspace/demo/.sandbox:ro",
-            trust=f"{self.trust}:/run/sandbox-trust:ro",
             stubs=f"{self.stubs}:/stubs:ro",
             auth=f"{self.stubs / 'agent-auth'}:/usr/local/libexec/sandbox/codex/auth:ro",
             reference_root=self.reference,
@@ -96,13 +93,6 @@ class Session:
 
     def policy(self, text):
         (self.sandbox / "egress-policy.yaml").write_text(text)
-
-    def approve(self):
-        """Record the current egress policy's hash as approved."""
-        trust_id = run([str(POLICY), "trust-id", str(self.project)]).stdout.strip()
-        hashed = run([str(POLICY), "hash", str(self.sandbox / "egress-policy.yaml")])
-        assert trust_id and hashed.returncode == 0, hashed.stderr
-        (self.trust / f"{trust_id}.sha256").write_text(hashed.stdout)
 
     def days(self):
         return (self.scratch / ".session-days").read_text().splitlines()
@@ -171,39 +161,29 @@ def test_an_ssh_key_folder_inside_the_workspace_is_refused(session, where):
     check(session, "00-session", 1, "inside the project or reference root", *options)
 
 
-def test_private_keys_in_the_workspace_ssh_keys_folder_are_refused(session):
-    keys = session.reference / "ssh-keys"
-    keys.mkdir()
-    for name in (".gitkeep", "id_ed25519.pub", "id_ed25519"):
-        (keys / name).touch()
-    status, output = session.hook("00-session")
-    assert status == 1, output
-    assert any(
-        line.endswith("could read: id_ed25519 ") for line in output.splitlines()
-    ), output
-
-
 @pytest.mark.parametrize(
-    ("policy", "approved", "expected"),
+    ("policy", "expected"),
     [
-        ("https:\n  - extra.example\n", False, "not approved"),
-        ("https:\n  - extra.example\n", True, ""),
-        ("unrestricted_out: true\n", True, "is unrestricted"),
+        ("https:\n  - extra.example\n", ""),
+        ("unrestricted_out: true\n", 'Remove "unrestricted_out: true"'),
     ],
-    ids=["unapproved", "approved", "unrestricted"],
+    ids=["additions", "unrestricted"],
 )
-def test_the_egress_policy_warnings(session, policy, approved, expected):
+def test_the_egress_policy_warnings(session, policy, expected):
     session.policy(policy)
-    if approved:
-        session.approve()
     check(session, "00-session", 0, expected)
 
 
 def test_an_invalid_egress_policy_warns(session):
-    session.policy("unrestricted_out: true\n")
-    session.approve()
     session.policy("unrestricted_out: true\nbogus\n")
-    check(session, "00-session", 0, "is invalid")
+    check(
+        session,
+        "00-session",
+        0,
+        "is invalid, so only the base policy applies.\n"
+        "  Find the errors with: sandbox-policy check project"
+        " .sandbox/egress-policy.yaml\n",
+    )
 
 
 def test_ssh_without_unlocked_keys_warns(session):

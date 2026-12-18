@@ -173,6 +173,10 @@ jobs:
             oras tag "$IMAGE@$BUILT" "$tag"
           fi
           oras tag "$IMAGE@$digest" "$NAME-latest"
+          # sandbox-init pulls init-latest, which the tools image serves.
+          if [ "$NAME" = tools ]; then
+            oras tag "$IMAGE@$digest" init-latest
+          fi
           {
             echo "digest=$digest"
             echo "tag=$tag"
@@ -194,8 +198,6 @@ jobs:
           subject-digest: ${{ steps.version.outputs.digest }}
           push-to-registry: true
 
-      # Init runs before Compose and is not a session service, so it has no
-      # digest to pin.
       - name: Record the version
         env:
           DIGEST: ${{ steps.version.outputs.digest }}
@@ -203,9 +205,7 @@ jobs:
         run: |
           mkdir -p release-data
           echo "$TAG" > "release-data/$NAME.tag"
-          if [ "$NAME" != init ]; then
-            echo "$NAME=$DIGEST" > "release-data/$NAME.digest"
-          fi
+          echo "$NAME=$DIGEST" > "release-data/$NAME.digest"
 
       - uses: actions/upload-artifact@v7
         with:

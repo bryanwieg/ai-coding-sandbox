@@ -1,8 +1,6 @@
 """The sandbox shell functions and their installer: the installer adds one
 source line once; the functions refuse a folder without .sandbox/env and pass
-the right docker commands, in bash and, when installed, zsh; a running proxy,
-at launch or after sandbox-trust, is reloaded only when its policy differs
-from the approved one, and restarted when it cannot reload; launches wait for
+the right docker commands, in bash and, when installed, zsh; launches wait for
 stopping groups and clean up orphaned sessions; an agent session ends by
 removing only the released images nothing uses; at a Git repository's root
 without .sandbox/env, sandbox initializes and stages it before launching, but
@@ -26,19 +24,20 @@ CHECKOUT = SANDBOX / "shell" / "sandbox.sh"
 STUBS = SANDBOX / "tests" / "stubs"
 
 COMPOSE = "compose --env-file .sandbox/env"
-TRUST = f"{COMPOSE} run --rm -T trust --yes "
 UNLOCK = f"{COMPOSE} run --rm ssh-unlock --if-needed "
 LAUNCH = f"{COMPOSE} run --rm "
-AGENT = "--pull never --label ai-coding-sandbox.client=ID "
-RELOAD = f"{COMPOSE} exec -T egress-proxy sandbox-proxy-config --reload "
-RESTART = f"{COMPOSE} restart egress-proxy "
+AGENT = "--pull missing --build --label ai-coding-sandbox.client=ID "
 STATUS = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle status"
 STOP = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle stop"
 POLL = (
     f"{COMPOSE} ps -q --status running lifecycle egress-proxy docker publish ssh-agent"
 )
 ALL = f"{COMPOSE} --profile *"
-PLAIN = f"{TRUST}{LAUNCH}{AGENT}claude "
+IMAGES = (
+    "image ls --no-trunc --digests --format {{.ID}} {{.Tag}} {{.Digest}} "
+    "ghcr.io/bryanwieg/ai-coding-sandbox"
+)
+PLAIN = f"{LAUNCH}{AGENT}claude "
 WAITING = (
     "sandbox: waiting for this project's previous session group to stop, "
     "so this launch starts with the current settings."
@@ -119,6 +118,13 @@ def fn(request, outside_tmp):
     return Functions(request.param, outside_tmp)
 
 
+@pytest.fixture
+def ssh(fn):
+    """Turns SSH on for the project: the prefix sets the profile in the shell."""
+    (fn.project / ".sandbox" / "ssh").mkdir()
+    return "COMPOSE_PROFILES=docker,ssh "
+
+
 # The installer.
 
 
@@ -167,37 +173,36 @@ def test_home_is_never_initialized(fn):
     assert "sandbox-init-config" not in result.stdout.splitlines()
 
 
-def test_launch_prepares_images_quietly_and_checks_the_group(fn):
-    """A launch checks the group on both sides of trust/unlock, and cleans up by
-    the same label before pruning."""
-    result = fn.run("SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox claude")
+def test_launch_prepares_images_quietly_and_checks_the_group(fn, ssh):
+    """With SSH on, a launch prepares images before the unlock, checks the
+    group on both sides of it, and cleans up by the same label; unchanged
+    images run no prune."""
+    result = fn.run(f"{ssh}SANDBOX_TEST_STATE=active sandbox claude")
     assert result.stderr == ""
     assert "preparing image" not in result.stdout
     log = fn.lines()
     launch = re.compile(
-        r".* run --rm --pull never --label ai-coding-sandbox.client=([0-9.]*) claude"
+        r".* run --rm --pull missing --build --label ai-coding-sandbox.client=([0-9.]*) claude"
     )
     clients = [m.group(1) for line in log if (m := launch.fullmatch(line))]
     assert len(clients) == 1
     client = clients[0]
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", client)
     assert log == [
+        IMAGES,
         f"{COMPOSE} pull --quiet --policy missing --include-deps --ignore-buildable claude",
         f"{COMPOSE} build --quiet --with-dependencies claude",
         STATUS,
-        f"{COMPOSE} config --services",
-        TRUST.strip(),
-        f"{COMPOSE} exec -T egress-proxy sh -c cat /tmp/applied-policy 2>/dev/null || echo unknown",
         UNLOCK.strip(),
         STATUS,
-        f"{LAUNCH}--pull never --label ai-coding-sandbox.client={client} claude",
+        f"{LAUNCH}--pull missing --build --label ai-coding-sandbox.client={client} claude",
         f"ps -aq --filter label=ai-coding-sandbox.client={client}",
-        f"{COMPOSE} config --images",
+        IMAGES,
     ]
 
 
-def test_failed_image_preparation_shows_its_output(fn):
-    result = fn.run("SANDBOX_TEST_FAIL=pull sandbox")
+def test_failed_image_preparation_shows_its_output(fn, ssh):
+    result = fn.run(f"{ssh}SANDBOX_TEST_FAIL=pull sandbox")
     assert result.returncode == 50
     assert result.stdout == ""
     errors = result.stderr.splitlines()
@@ -209,7 +214,7 @@ def test_failed_image_preparation_shows_its_output(fn):
 def test_short_sessions_wait_for_the_idle_group(fn):
     """With no broker neither wait polls. The second short session sees the
     first group's idle state and launches once its containers exit."""
-    fn.set_states("absent", "absent", "idle", "idle")
+    fn.set_states("absent", "idle")
     result = fn.run(
         "SANDBOX_TEST_RUNNING=1; export SANDBOX_TEST_RUNNING; sandbox claude && sandbox codex"
     )
@@ -223,14 +228,14 @@ def test_short_sessions_wait_for_the_idle_group(fn):
     first_launch = next(
         i
         for i, line in enumerate(log)
-        if re.search(r" run --rm --pull never --label .* claude$", line)
+        if re.search(r" run --rm --pull missing --build --label .* claude$", line)
     )
     assert log.index(POLL) > first_launch
 
 
-def test_wait_during_ssh_preparation_unlocks_again(fn):
+def test_wait_during_ssh_preparation_unlocks_again(fn, ssh):
     fn.set_states("active", "idle")
-    result = fn.run("SANDBOX_TEST_SSH=1 sandbox")
+    result = fn.run(f"{ssh}sandbox")
     assert result.stderr.rstrip("\n") == WAITING
     log = fn.lines()
     assert log.count(UNLOCK.strip()) == 2
@@ -239,9 +244,9 @@ def test_wait_during_ssh_preparation_unlocks_again(fn):
     assert log[polls[0] + 1] == UNLOCK.strip()
 
 
-def test_group_gone_before_second_status_check(fn):
+def test_group_gone_before_second_status_check(fn, ssh):
     fn.set_states("active", "absent")
-    assert fn.run("SANDBOX_TEST_SSH=1 sandbox").returncode == 0
+    assert fn.run(f"{ssh}sandbox").returncode == 0
     pattern = re.compile(r"sandbox-lifecycle status$|ssh-unlock --if-needed$| --label ")
     seen = [
         re.sub(r" --label .*$", " --label", line)
@@ -253,12 +258,12 @@ def test_group_gone_before_second_status_check(fn):
         UNLOCK.strip(),
         STATUS,
         UNLOCK.strip(),
-        f"{LAUNCH}--pull never --label",
+        f"{LAUNCH}--pull missing --build --label",
     ]
 
 
 def test_group_made_joinable_while_waiting(fn):
-    fn.set_states("idle", "active", "active")
+    fn.set_states("idle", "active")
     result = fn.run("SANDBOX_TEST_RUNNING=40 sandbox")
     assert result.stderr.rstrip("\n") == WAITING
     log = fn.lines()
@@ -287,11 +292,18 @@ def test_wait_is_bounded_when_broker_disappears(fn, failure):
 
 
 def test_client_left_behind_is_removed(fn):
-    result = fn.run("SANDBOX_TEST_LEFT=c9 sandbox")
+    """With SSH off, the agent's run is the only Compose call after the status
+    check; a run that brought an image prunes after the cleanup."""
+    result = fn.run("SANDBOX_TEST_LEFT=c9 SANDBOX_TEST_PULLED=1 sandbox")
     assert "client left behind" in result.stderr
-    assert fn.lines()[-3:] == [
+    assert [re.sub(r"client=[0-9.]+", "client=ID", line) for line in fn.lines()] == [
+        IMAGES,
+        STATUS,
+        PLAIN.strip(),
+        "ps -aq --filter label=ai-coding-sandbox.client=ID",
         "stop -t 15 c9",
         "rm -f c9",
+        IMAGES,
         f"{COMPOSE} config --images",
     ]
     assert list(fn.tmp.iterdir()) == []
@@ -372,25 +384,12 @@ def test_sandbox_status(fn):
     [
         pytest.param("sandbox", PLAIN, id="default agent"),
         pytest.param(
-            "sandbox claude bash", f"{TRUST}{LAUNCH}{AGENT}claude bash ", id="arguments"
+            "sandbox claude bash", f"{LAUNCH}{AGENT}claude bash ", id="arguments"
         ),
         pytest.param(
             "unset HERDR_AGENT; SANDBOX_TEST_HERDR=1 sandbox",
-            f"{TRUST}HERDR_AGENT=claude {LAUNCH}{AGENT}claude ",
+            f"HERDR_AGENT=claude {LAUNCH}{AGENT}claude ",
             id="herdr agent",
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED=abc SANDBOX_TEST_WANTED=abc sandbox",
-            PLAIN,
-            id="policy applied",
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED= SANDBOX_TEST_WANTED= sandbox", PLAIN, id="no policy"
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED=unknown SANDBOX_TEST_WANTED= sandbox",
-            f"{TRUST}{RELOAD}{LAUNCH}{AGENT}claude ",
-            id="unknown applied policy reloads",
         ),
     ],
 )
@@ -398,54 +397,77 @@ def test_launch_commands(fn, script, expected):
     assert flat(fn.run(script).stdout) == expected
 
 
-def test_changed_policy_reloads_the_proxy(fn):
-    result = fn.run("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox codex")
-    assert flat(result.stdout) == f"{TRUST}{RELOAD}{LAUNCH}{AGENT}codex "
-    assert "reloading the running egress proxy" in result.stderr
-
-
-def test_failed_reload_restarts_the_proxy(fn):
-    result = fn.run(
-        "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=reload sandbox"
-    )
-    assert flat(result.stdout) == f"{TRUST}{RELOAD}{RESTART}{LAUNCH}{AGENT}claude "
-    assert "could not reload; restarting" in result.stderr
-
-
-@pytest.mark.parametrize(
-    ("variables", "status"),
-    [
-        ("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=hash", 44),
-        (
-            "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=restart",
-            45,
-        ),
-        ("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=config", 41),
-        ("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=trust", 42),
-    ],
-    ids=["hash", "restart", "config", "trust"],
-)
-def test_failed_step_launches_nothing(fn, variables, status):
-    result = fn.run(f"{variables} sandbox codex")
-    assert result.returncode == status
+def test_failed_step_launches_nothing(fn):
+    """With SSH off, a failed pull fails the agent's run, whose output shows;
+    the client cleanup still runs and the listing taken after it fails runs no
+    prune."""
+    result = fn.run("SANDBOX_TEST_FAIL=pull sandbox codex")
+    assert result.returncode == 50
     assert "codex" not in result.stdout.splitlines()
+    assert "pulling image failed" in result.stderr.splitlines()
+    log = fn.lines()
+    assert log[-2].startswith("ps -aq --filter label=ai-coding-sandbox.client=")
+    assert log[-1] == IMAGES
 
 
-def test_sandbox_trust(fn):
-    assert flat(fn.run("sandbox-trust").stdout) == f"{LAUNCH}trust "
+# The policy copy the proxy applies.
 
 
-def test_sandbox_trust_reloads_a_changed_policy(fn):
-    result = fn.run("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox-trust")
-    assert flat(result.stdout) == f"{LAUNCH}trust {RELOAD}"
+def test_launch_reports_policy_changes_and_keeps_an_exact_copy(fn):
+    """Each launch lists the entries added and removed since the copy the last
+    launch made, then replaces the copy byte for byte; the state folder stays
+    out of Git."""
+    subprocess.run(["git", "init", "-q", str(fn.project)], check=True)
+    policy = fn.project / ".sandbox" / "egress-policy.yaml"
+    copy = fn.project / ".sandbox" / "state" / "egress-policy.yaml"
+
+    def changes(text):
+        policy.write_text(text)
+        result = fn.run("sandbox")
+        lines = result.stderr.splitlines()
+        assert copy.read_bytes() == policy.read_bytes()
+        return lines[1:]
+
+    https = "# names\nhttps:\n  - api.example.com # the API\n"
+    assert changes(https) == ["  + https api.example.com"]
+    assert changes(https) == []
+    assert changes("ssh:\n  - api.example.com\n") == [
+        "  + ssh api.example.com",
+        "  - https api.example.com",
+    ]
+    assert (fn.project / ".sandbox" / "state" / ".gitignore").read_text() == "*\n"
 
 
-def test_failed_trust_does_not_reload(fn):
-    result = fn.run(
-        "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=trust sandbox-trust"
-    )
+@pytest.mark.parametrize("kind", ["tracked", "linked folder", "linked copy"])
+def test_tracked_or_linked_state_stops_the_launch_before_compose(fn, kind):
+    subprocess.run(["git", "init", "-q", str(fn.project)], check=True)
+    sandbox = fn.project / ".sandbox"
+    state = sandbox / "state"
+    elsewhere = fn.folder / "elsewhere"
+    elsewhere.mkdir()
+    if kind == "linked folder":
+        state.symlink_to(elsewhere)
+    else:
+        state.mkdir()
+        if kind == "linked copy":
+            (state / "egress-policy.yaml").symlink_to(elsewhere / "policy")
+        else:
+            (state / "egress-policy.yaml").write_text("https:\n")
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(fn.project),
+                    "add",
+                    "-f",
+                    ".sandbox/state/egress-policy.yaml",
+                ],
+                check=True,
+            )
+    result = fn.run("sandbox")
     assert result.returncode != 0
-    assert "--reload" not in (result.stdout + result.stderr).splitlines()
+    assert ("git rm -r --cached .sandbox/state" in result.stderr) == (kind == "tracked")
+    assert [line for line in fn.lines() if line.startswith("compose")] == []
 
 
 # Pruning released images.
@@ -456,7 +478,7 @@ RELEASED = "ghcr.io/bryanwieg/ai-coding-sandbox@sha256:aaa ghcr.io/bryanwieg/ai-
 def test_session_end_removes_unused_untagged_images(fn):
     """Untagged released images that neither the project nor a container uses
     go; tagged ones stay."""
-    result = fn.run(f"SANDBOX_TEST_IMAGES='{RELEASED}' sandbox")
+    result = fn.run(f"SANDBOX_TEST_IMAGES='{RELEASED}' SANDBOX_TEST_PULLED=1 sandbox")
     assert fn.removed.read_text().split() == [
         "ghcr.io/bryanwieg/ai-coding-sandbox@sha256:ccc"
     ]
@@ -616,7 +638,7 @@ def test_launch_updates_then_reruns_before_pulling(fn, installed):
     assert installed.holds(installed.changed)
     log = fn.lines()
     first_pull = next(
-        i for i, line in enumerate(log) if "pull --quiet --policy missing" in line
+        i for i, line in enumerate(log) if " --pull missing --build " in line
     )
     assert log.index("updated-launcher") < first_pull
 
@@ -625,7 +647,7 @@ def test_rerun_keeps_the_launch_arguments(installed):
     installed.install(f"file://{installed.changed}")
     assert (
         flat(installed.run("sandbox claude bash").stdout)
-        == f"{TRUST}{LAUNCH}{AGENT}claude bash "
+        == f"{LAUNCH}{AGENT}claude bash "
     )
     assert installed.holds(installed.changed)
 

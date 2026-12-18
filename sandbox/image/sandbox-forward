@@ -1,6 +1,7 @@
 #!/bin/sh
-# Port forwarder entrypoint for the session-forwarder image. It relays each
-# port in the published-port slots to the same port of the session daemon:
+# Port forwarder entrypoint of the publish service, from the tools image. It
+# relays each port in the published-port slots to the same port of the
+# session daemon:
 # SANDBOX_PUBLISH_PORTS, SANDBOX_PUBLISH_PORTS_2 and SANDBOX_PUBLISH_PORTS_3
 # for TCP, and SANDBOX_PUBLISH_UDP_PORTS, _UDP_PORTS_2 and _UDP_PORTS_3 for
 # UDP, each one port or a contiguous range, at most 100 ports in all.

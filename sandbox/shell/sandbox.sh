@@ -11,7 +11,6 @@
 #                                     functions
 #   sandbox codex                     ... or Codex
 #   sandbox claude bash               ... or a shell in a Claude session
-#   sandbox-trust                     review and approve the egress policy
 #   sandbox-unlock                    unlock SSH keys for SSH sessions
 #   sandbox-stop                      stop this project's sessions and services
 #   sandbox-status                    show this project's session group status
@@ -47,21 +46,20 @@ Agent launches (claude, codex) first update the installed shell functions and
 load them into this shell.
 
 Commands:
-  sandbox                         Approve egress, unlock SSH if enabled, start Claude
-  sandbox codex                   Approve egress, unlock SSH if enabled, start Codex
+  sandbox                         Unlock SSH if enabled, start Claude
+  sandbox codex                   Unlock SSH if enabled, start Codex
   sandbox claude bash             Open a shell in a Claude session
   sandbox-init [--reference PATH] [--force]
                                   Create this project's .sandbox/ configuration
     --reference PATH              Optional host folder, read-only at /reference;
                                   omitted by default (project only)
     --force                       Replace .sandbox/env; keep other config files
-  sandbox-trust                   Review and approve the project's egress policy;
-                                  a running session picks it up at once
   sandbox-unlock                  Unlock SSH keys for this project's running session group, or for one started within two minutes
   sandbox-stop                    Stop this project's sessions and services
   sandbox-status                  Show this project's session group status
   sandbox-prune                   Remove sandbox images a newer release replaced;
-                                  runs after every Claude or Codex session
+                                  runs after a Claude or Codex session that
+                                  changed the local sandbox images
   sandbox -h, --help              Show this help without starting Docker
 
 Example (run on your machine):
@@ -126,19 +124,20 @@ HELP
     local sandbox_status=0
     case "$1" in
         claude|codex)
-            local sandbox_services sandbox_ssh=0 sandbox_group_needs_unlock
-            _sandbox_prepare_images "$1" || return
-            _sandbox_wait_for_group || return
-            sandbox_services=$(docker compose --env-file .sandbox/env config --services) || return
-            docker compose --env-file .sandbox/env run --rm -T trust --yes || return
-            _sandbox_update_proxy || return
-            if printf '%s\n' "$sandbox_services" | grep -Fxq ssh-agent; then
-                sandbox_ssh=1
+            local sandbox_group_needs_unlock sandbox_images sandbox_images_after sandbox_listed=1
+            _sandbox_check_state || return
+            _sandbox_copy_policy
+            sandbox_images=$(_sandbox_released_images) || sandbox_listed=0
+            if _sandbox_ssh_enabled; then
+                _sandbox_prepare_images "$1" || return
+                _sandbox_wait_for_group || return
                 docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
-            fi
-            _sandbox_wait_for_group || return
-            if [ "$sandbox_group_needs_unlock" = 1 ] && [ "$sandbox_ssh" = 1 ]; then
-                docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
+                _sandbox_wait_for_group || return
+                if [ "$sandbox_group_needs_unlock" = 1 ]; then
+                    docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
+                fi
+            else
+                _sandbox_wait_for_group || return
             fi
 
             local sandbox_shell sandbox_client sandbox_marker
@@ -162,12 +161,17 @@ HELP
                 fi
                 _sandbox_watch "$sandbox_shell" "$sandbox_compose_pid" "$sandbox_marker" "$sandbox_client" || exit 1
                 if [ "$#" -eq 1 ]; then export HERDR_AGENT="${HERDR_AGENT-$1}"; fi
-                exec docker compose --env-file .sandbox/env run --rm --pull never \
+                exec docker compose --env-file .sandbox/env run --rm --pull missing --build \
                     --label "ai-coding-sandbox.client=$sandbox_client" "$@"
             ) || sandbox_status=$?
             _sandbox_stop_client "$sandbox_client"
             rm -f "$sandbox_marker"
-            sandbox-prune
+            # Prune loads the Compose file, so it runs only when the launch
+            # pulled or replaced a released image.
+            if [ "$sandbox_listed" = 1 ] && sandbox_images_after=$(_sandbox_released_images) &&
+                [ "$sandbox_images_after" != "$sandbox_images" ]; then
+                sandbox-prune
+            fi
             ;;
         *)
             docker compose --env-file .sandbox/env run --rm "$@" || sandbox_status=$?
@@ -176,7 +180,100 @@ HELP
     return "$sandbox_status"
 }
 
-# Pull and build before anything starts the broker's startup window.
+# Stop before any Compose call when the policy copy's folder is linked or of the
+# wrong kind, or Git tracks a path under it: agents write the project's index,
+# so a tracked copy could carry a policy the owner never launched with.
+_sandbox_check_state() {
+    local state=.sandbox/state copy=.sandbox/state/egress-policy.yaml
+    if [ -L "$state" ] || { [ -e "$state" ] && [ ! -d "$state" ]; }; then
+        echo "sandbox: $state must be a real folder, not a link or a file." >&2
+        echo "  Run: rm -r $state" >&2
+        return 1
+    fi
+    if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -f "$copy" ]; }; then
+        echo "sandbox: $copy must be a regular file, not a link or a folder." >&2
+        echo "  Run: rm -r $copy" >&2
+        return 1
+    fi
+    if [ -n "$(git ls-files -- "$state" 2>/dev/null)" ]; then
+        echo "sandbox: Git tracks a path under $state, which holds only the untracked policy copy." >&2
+        echo "  Run: git rm -r --cached $state, then commit." >&2
+        return 1
+    fi
+}
+# Report the policy entries added and removed since the last launch, then
+# replace the copy the proxy applies. The policy can arrive with a pull, so it
+# is read only as a regular file and its control characters are shown as ?.
+_sandbox_copy_policy() {
+    local policy=.sandbox/egress-policy.yaml state=.sandbox/state
+    local sandbox_old=/dev/null sandbox_changes sandbox_tmp=
+    [ -e "$policy" ] || [ -L "$policy" ] || return 0
+    if [ -L "$policy" ] || [ ! -f "$policy" ]; then
+        echo "sandbox: $policy is not a regular file; the proxy keeps the last copied policy." >&2
+        return 0
+    fi
+    [ ! -r "$state/egress-policy.yaml" ] || sandbox_old=$state/egress-policy.yaml
+    sandbox_changes=$(_sandbox_policy_changes "$sandbox_old" "$policy" | LC_ALL=C sort)
+    if [ -n "$sandbox_changes" ]; then
+        echo 'sandbox: egress policy changes since the last launch:' >&2
+        printf '%s\n' "$sandbox_changes" >&2
+    fi
+    if ! { [ -d "$state" ] || mkdir -m 0755 "$state"; } 2>/dev/null ||
+        ! { [ -e "$state/.gitignore" ] || [ -L "$state/.gitignore" ] || printf '*\n' > "$state/.gitignore"; } 2>/dev/null ||
+        ! sandbox_tmp=$(mktemp "$state/.egress-policy.yaml.XXXXXX" 2>/dev/null) ||
+        ! { cp "$policy" "$sandbox_tmp" && chmod 0644 "$sandbox_tmp" && mv -f "$sandbox_tmp" "$state/egress-policy.yaml"; } 2>/dev/null; then
+        [ -z "$sandbox_tmp" ] || rm -f "$sandbox_tmp"
+        echo "sandbox: could not copy $policy into $state/ for the proxy; make $state writable by you, or remove it." >&2
+    fi
+}
+# Print "  + ENTRY" for each entry of NEW not in OLD and "  - ENTRY" for the
+# reverse, an entry being "SECTION ITEM" for an indented line under a
+# top-level section, else the top-level line itself.
+_sandbox_policy_changes() {
+    LC_ALL=C awk -v old="$1" '
+        FNR == 1 { section = "" }
+        {
+            line = $0
+            indented = line ~ /^[ \t]/
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
+            if (line == "" || line ~ /^#/) next
+            sub(/[ \t]+#.*$/, "", line)
+            gsub(/[[:cntrl:]]/, "?", line)
+            if (!indented && line ~ /:$/) { section = substr(line, 1, length(line) - 1); next }
+            if (indented) { sub(/^-[ \t]+/, "", line); line = section " " line }
+            if (FILENAME == old) before[line] = 1; else after[line] = 1
+        }
+        END {
+            for (line in after) if (!(line in before)) print "  + " line
+            for (line in before) if (!(line in after)) print "  - " line
+        }
+    ' "$1" "$2"
+}
+# SSH is on when the effective COMPOSE_PROFILES, the shell's value else the
+# line in .sandbox/env, lists ssh or *, and .sandbox/ssh exists. The env line
+# is read as text, never sourced.
+_sandbox_ssh_enabled() {
+    local sandbox_profiles
+    [ -e .sandbox/ssh ] || return 1
+    if [ "${COMPOSE_PROFILES+x}" = x ]; then
+        sandbox_profiles=$COMPOSE_PROFILES
+    else
+        sandbox_profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' .sandbox/env 2>/dev/null | tail -n 1) || return 1
+    fi
+    sandbox_profiles=$(printf '%s' "$sandbox_profiles" | tr -d "\"' ")
+    case ",$sandbox_profiles," in
+        *,ssh,*|*,\*,*) return 0 ;;
+    esac
+    return 1
+}
+# The local images of the released repository, as sandbox-prune lists them.
+_sandbox_released_images() {
+    docker image ls --no-trunc --digests --format '{{.ID}} {{.Tag}} {{.Digest}}' \
+        ghcr.io/bryanwieg/ai-coding-sandbox 2>/dev/null
+}
+# With SSH on, pull and build before ssh-unlock starts the broker's startup
+# window; Compose's output shows only on failure.
 _sandbox_prepare_images() {
     local sandbox_output sandbox_result
     if sandbox_output=$(docker compose --env-file .sandbox/env pull --quiet --policy missing --include-deps --ignore-buildable "$1" 2>&1) &&
@@ -353,8 +450,9 @@ sandbox-status() {
         echo 'sandbox-status: no session group is running for this project.'
 }
 
-# Runs sandbox-init-config from the dedicated init image, offline, writing into the
-# current folder. SANDBOX_INIT_IMAGE selects another image.
+# Runs sandbox-init-config from the tools image, released as init-latest,
+# offline, writing into the current folder. SANDBOX_INIT_IMAGE selects another
+# image.
 # shellcheck disable=SC2120 # users pass the arguments
 sandbox-init() {
     docker run --rm --pull=always -it --network none --read-only --tmpfs /tmp \
@@ -362,36 +460,6 @@ sandbox-init() {
         --user "$(id -u):$(id -g)" -v "$PWD:/project" -e HOST_PWD="$PWD" \
         "${SANDBOX_INIT_IMAGE:-ghcr.io/bryanwieg/ai-coding-sandbox:init-latest}" \
         sandbox-init-config "$@"
-}
-
-# Approves the policy and applies it to this project's running proxy, so a
-# session in progress gets the change without restarting.
-sandbox-trust() {
-    if [ ! -f .sandbox/env ]; then
-        echo 'sandbox-trust: no .sandbox/env here; start from the project root, or run sandbox-init first.' >&2
-        return 1
-    fi
-    docker compose --env-file .sandbox/env run --rm trust || return
-    _sandbox_update_proxy
-}
-
-# A running proxy keeps the policy it loaded; when that differs from the
-# approved one, reload it in place, keeping its connections. A proxy that
-# cannot reload or does not report its policy (an older image) is restarted.
-_sandbox_update_proxy() {
-    local sandbox_applied sandbox_wanted
-    sandbox_applied=$(docker compose --env-file .sandbox/env exec -T egress-proxy \
-        sh -c 'cat /tmp/applied-policy 2>/dev/null || echo unknown' 2>/dev/null) || return 0
-    # --pull never: the trust run just before obtained the image. Captured
-    # output has no terminal, and a dev overlay's rebuild here would fail
-    # trying to draw build progress ("failed to get console").
-    sandbox_wanted=$(docker compose --env-file .sandbox/env run --pull never --rm -T \
-        --entrypoint sandbox-policy trust hash /etc/squid/project-policy.yaml) || return
-    [ "$sandbox_applied" != "$sandbox_wanted" ] || return 0
-    echo 'sandbox: reloading the running egress proxy with the approved policy.' >&2
-    docker compose --env-file .sandbox/env exec -T egress-proxy sandbox-proxy-config --reload && return 0
-    echo 'sandbox: the egress proxy could not reload; restarting it. Other sessions of this project briefly lose their connections.' >&2
-    docker compose --env-file .sandbox/env restart egress-proxy
 }
 
 sandbox-unlock() {
@@ -421,10 +489,9 @@ sandbox-prune() {
         sandbox_keep=$sandbox_keep$(printf '\n'; printf '%s\n' "$sandbox_containers" |
             xargs docker inspect --format '{{.Image}}' 2>/dev/null) || return 0
     fi
-    sandbox_candidates=$(docker image ls --no-trunc --digests \
-        --format '{{.ID}} {{.Tag}} {{.Digest}}' "$sandbox_repository" 2>/dev/null) || return 0
+    sandbox_candidates=$(_sandbox_released_images) || return 0
     while read -r sandbox_id sandbox_tag sandbox_digest; do
-        [ -n "$sandbox_id" ] && [ "$sandbox_tag" = '<none>' ] || continue
+        { [ -n "$sandbox_id" ] && [ "$sandbox_tag" = '<none>' ]; } || continue
         case "$sandbox_digest" in sha256:*) ;; *) continue ;; esac
         ! printf '%s\n' "$sandbox_keep" | grep -Fxq "$sandbox_id" || continue
         docker image rm "$sandbox_repository@$sandbox_digest" >/dev/null 2>&1 &&

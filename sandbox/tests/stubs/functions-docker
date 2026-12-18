@@ -49,22 +49,12 @@ case "$*" in
         printf '%s\n' "${SANDBOX_TEST_LEFT:-}"
         exit 0 ;;
     'stop -t 15 '*|'rm -f '*) [ "${SANDBOX_TEST_FAIL:-}" != remove ]; exit $? ;;
-    'compose --env-file .sandbox/env config --services')
-        [ "${SANDBOX_TEST_FAIL:-}" != config ] || exit 41
-        printf 'claude\ncodex\n'
-        [ "${SANDBOX_TEST_SSH:-}" != 1 ] || printf 'ssh-agent\nssh-unlock\n'
-        exit 0
-        ;;
-    'compose --env-file .sandbox/env exec -T egress-proxy sandbox-proxy-config --reload')
-        printf '%s\n' "$@"
-        [ "${SANDBOX_TEST_FAIL:-}" != reload ] && [ "${SANDBOX_TEST_FAIL:-}" != restart ] || exit 46
-        exit 0
-        ;;
-    'compose --env-file .sandbox/env exec -T egress-proxy '*)
-        # SANDBOX_TEST_APPLIED, when set, is the running proxy's policy hash.
-        [ -n "${SANDBOX_TEST_APPLIED+set}" ] || exit 1
-        printf '%s\n' "$SANDBOX_TEST_APPLIED"
-        exit 0
+    *' run --rm --pull missing --build '*)
+        # With ssh off, the agent's run pulls, so a failed pull fails it.
+        if [ "${SANDBOX_TEST_FAIL:-}" = pull ]; then
+            echo "pulling image failed" >&2
+            exit 50
+        fi
         ;;
     'compose --env-file .sandbox/env config --images')
         # SANDBOX_TEST_IMAGES, when set, is the project's image list.
@@ -80,8 +70,13 @@ case "$*" in
     'ps -aq') printf 'c1\n'; exit 0 ;;
     'inspect --format {{.Image}} c1') printf 'sha256:bbb\n'; exit 0 ;;
     'image ls --no-trunc --digests '*' ghcr.io/bryanwieg/ai-coding-sandbox')
+        [ "${SANDBOX_TEST_FAIL:-}" != list ] || exit 53
         printf '%s\n' 'sha256:aaa <none> sha256:aaa' 'sha256:bbb <none> sha256:bbb' \
-            'sha256:ccc <none> sha256:ccc' 'sha256:ddd agent-latest sha256:ddd'
+            'sha256:ccc <none> sha256:ccc'
+        # SANDBOX_TEST_PULLED=1: the agent's run brings the tagged image.
+        if [ "${SANDBOX_TEST_PULLED:-}" != 1 ] || grep -Fq ' --label ai-coding-sandbox.client=' "$log"; then
+            printf '%s\n' 'sha256:ddd agent-latest sha256:ddd'
+        fi
         exit 0
         ;;
     'run --rm --pull=always '*' sandbox-init-config')
@@ -97,11 +92,6 @@ case "$*" in
         exit 0
         ;;
     'image rm '*) printf '%s\n' "$3" >> "$SANDBOX_TEST_REMOVED"; exit 0 ;;
-    *' --entrypoint sandbox-policy trust hash /etc/squid/project-policy.yaml')
-        [ "${SANDBOX_TEST_FAIL:-}" != hash ] || exit 44
-        printf '%s\n' "${SANDBOX_TEST_WANTED:-}"
-        exit 0
-        ;;
 esac
 if [ "${SANDBOX_TEST_HERDR:-}" = 1 ] && [ "${HERDR_AGENT+x}" = x ]; then
     printf 'HERDR_AGENT=%s\n' "$HERDR_AGENT"
@@ -115,7 +105,3 @@ for argument in "$@"; do
     esac
     printf '%s\n' "$argument"
 done
-case "$*" in
-    *' trust --yes'|*' --rm trust') [ "${SANDBOX_TEST_FAIL:-}" != trust ] || exit 42 ;;
-    *' restart egress-proxy') [ "${SANDBOX_TEST_FAIL:-}" != restart ] || exit 45 ;;
-esac

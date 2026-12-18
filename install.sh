@@ -71,6 +71,8 @@ mv -f "$record" "$dir/source-url"
 echo "Installed the sandbox shell functions in $functions."
 
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    # Only the previous release's Compose file declares the trust volume; it
+    # is unused otherwise. Drop it once that release is replaced.
     for volume in claude-state codex-state trust; do
         docker volume create "ai-coding-sandbox-$volume" >/dev/null
     done

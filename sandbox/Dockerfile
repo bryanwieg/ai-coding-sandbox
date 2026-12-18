@@ -91,14 +91,6 @@ COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/s
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "docker", "--", "/usr/local/bin/sandbox-dockerd"]
 USER 1000
 
-# Published port forwarder. It only relays the ports in SANDBOX_PUBLISH_PORTS
-# from the host to the session daemon, and ends with the session group.
-FROM alpine/socat:1.8.1.3@sha256:74a779f66fde2edfc94d0a310bf6d5605ebe24e2ef49997a8a78b69494be764d AS session-forwarder
-USER 65534:65534
-COPY --chmod=0755 image/sandbox-forward /usr/local/bin/sandbox-forward
-COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
-ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "publish", "--", "/usr/local/bin/sandbox-forward"]
-
 # The session group's lifecycle broker owns the socket directories.
 FROM scratch AS session-lifecycle
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
@@ -106,40 +98,36 @@ COPY --from=lifecycle-build --chown=13:13 /out/run/ /run/
 USER 13:13
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "serve"]
 
-# Offline project initializer, independent of both agent images.
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-init
-COPY --chmod=0755 image/sandbox-init-config /usr/local/bin/sandbox-init-config
-USER 65534:65534
-CMD ["/usr/local/bin/sandbox-init-config"]
-
-# SSH agent sidecar. Only it and its unlock command mount the key folder;
-# agents get just the socket. The socket directory is sticky and
+# One tools image for the project initializer, the published port forwarder and
+# the SSH agent sidecar and unlock command. It has no ENTRYPOINT, so that
+# sandbox-init can pass its command; the Compose file sets the lifecycle-wrapped
+# entrypoints of the sidecars. Only ssh-agent and its unlock command mount the
+# key folder; agents get just the socket. The socket directory is sticky and
 # world-writable so that the runtime UID, unknown at build time, can create
 # the socket in a fresh volume; the socket is 0600.
 # ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-ssh-agent
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-tools
 # The stamp's date is the only reason to rerun the install; the weekly refresh changes it.
 COPY distro-refresh /tmp/distro-refresh
 RUN rm -f /tmp/distro-refresh \
-    && apk add --no-cache openssh-client \
+    && apk add --no-cache socat openssh-client \
     && install -d -m 1777 /run/ssh-agent \
     && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
     && awk 'BEGIN { for (id = 500; id <= 65533; id++) printf "sandbox:x:%d:%d::/tmp:/sbin/nologin\n", id, id }' >> /tmp/passwd \
     && mv /tmp/passwd /etc/passwd \
     && chmod 0644 /etc/passwd
-COPY --chmod=0755 image/sandbox-ssh-agent image/sandbox-ssh-unlock /usr/local/bin/
+COPY --chmod=0755 image/sandbox-init-config image/sandbox-forward image/sandbox-ssh-agent image/sandbox-ssh-unlock /usr/local/bin/
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
-ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
 USER 65534:65534
+CMD ["/usr/local/bin/sandbox-init-config"]
 
-# Egress proxy, with its configuration built in. It allows the base policy and
-# adds a project's policy only once approved; the same image runs the trust
-# command.
+# Egress proxy, with its configuration built in. It allows the base policy plus
+# a valid project policy's additions.
 FROM ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029 AS session-proxy
 COPY --chmod=0644 squid/squid.conf /etc/squid/squid.conf.template
 COPY --chmod=0644 squid/base-policy.yaml /etc/squid/base-policy.yaml
 COPY --chmod=0755 image/sandbox-policy image/sandbox-proxy image/sandbox-proxy-config \
-    image/sandbox-trust /usr/local/bin/
+    /usr/local/bin/
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "egress-proxy", "--", "/usr/local/bin/sandbox-proxy"]
 USER 13:13
@@ -234,7 +222,7 @@ COPY image/sandbox-entrypoint image/sandbox-start image/sandbox-auth \
     image/sandbox-agent-version image/sandbox-initialize-state \
     image/sandbox-check-github \
     image/sandbox-policy \
-    image/sandbox-init-config image/sandbox-migrate-state \
+    image/sandbox-init-config \
     image/sandbox-ssh-hostkey /usr/local/bin/
 COPY ssh/90-ssh-proxy.conf /etc/ssh/ssh_config.d/90-ssh-proxy.conf
 COPY image/gitconfig /etc/gitconfig
@@ -242,7 +230,7 @@ RUN chmod 0755 /usr/local/bin/sandbox-entrypoint /usr/local/bin/sandbox-start /u
         /usr/local/bin/sandbox-agent-version /usr/local/bin/sandbox-initialize-state \
         /usr/local/bin/sandbox-check-github \
         /usr/local/bin/sandbox-policy \
-        /usr/local/bin/sandbox-init-config /usr/local/bin/sandbox-migrate-state \
+        /usr/local/bin/sandbox-init-config \
         /usr/local/bin/sandbox-ssh-hostkey \
     && chmod 0644 /etc/ssh/ssh_config.d/90-ssh-proxy.conf /etc/gitconfig \
     && mkdir -p /usr/local/libexec/sandbox/init.d /usr/local/share/sandbox
@@ -303,17 +291,12 @@ COPY codex/plugins.txt /usr/local/share/codex/plugins.txt
 # records, so every unused UID and GID from 500 to 65533 is named agent with
 # its home: attach finds the links, and OpenSSH finds ~/.ssh.
 # These are name lookups only; sessions replace them with the entrypoint's.
-# /home/claude and /home/codex, the homes of the former per-agent images,
-# point here, so absolute paths saved in existing state volumes (such as
-# installed plugins) still resolve.
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000
 RUN groupmod --gid "${AGENT_GID}" --new-name agent node \
     && usermod --uid "${AGENT_UID}" --login agent --home /home/agent --shell /bin/bash --move-home node \
     && ln -s /cache/vscode/server /home/agent/.vscode-server \
     && ln -s /cache/vscode/remote-containers /home/agent/.vscode-remote-containers \
-    && ln -s /home/agent /home/claude \
-    && ln -s /home/agent /home/codex \
     && awk -F: '{ used[$3] = 1 } END { for (id = 500; id <= 65533; id++) if (!(id in used)) printf "agent:x:%d:%d::/home/agent:/bin/bash\n", id, id }' \
         /etc/passwd >> /etc/passwd \
     && awk -F: '{ used[$3] = 1 } END { for (id = 500; id <= 65533; id++) if (!(id in used)) printf "agent:x:%d:\n", id }' \

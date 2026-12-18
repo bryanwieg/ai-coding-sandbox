@@ -17,11 +17,12 @@ pytestmark = [pytest.mark.docker, pytest.mark.timeout(300)]
 USER = f"{os.getuid()}:{os.getgid()}"
 RULES = "/usr/local/share/sandbox/session-instructions.md"
 STUB_PATH = "PATH=/stubs:/usr/local/bin:/usr/bin:/bin"
-# Seeds a Context7 table that Codex's setup removes, so its removal shows the
-# setup ran; then runs sandbox-start and prints the recorded calls.
-SANDBOX_START = """mkdir /tmp/codex && printf '[mcp_servers.context7]\\ncommand = "context7-mcp"\\n' > /tmp/codex/config.toml
+# Seeds a Codex login, so its setup syncs plugins through the recording stub
+# and writes the manifest hash, which shows the setup ran; then runs
+# sandbox-start and prints the recorded calls.
+SANDBOX_START = """mkdir /tmp/codex && touch /tmp/codex/auth.json
 sandbox-start --probe >/dev/null 2>&1; cat /tmp/calls; ls /tmp
-grep -q context7 /tmp/codex/config.toml || echo codex-setup"""
+[ ! -f /tmp/codex/plugins.manifest.sha256 ] || echo codex-setup"""
 # A mock model server that records the requests it gets.
 MOCK = """import http.server
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -132,14 +133,16 @@ def start_calls(image, stubs, agent, options=()):
 def test_sandbox_start_sets_up_both_agents_and_launches_one(
     agent_image, stubs, agent, other, github_checks
 ):
-    # The other agent, signed out, syncs no plugins. The GitHub token is
+    # The other agent is set up but never launched. The GitHub token is
     # checked once in a Claude start and never in a Codex start. Claude's
     # setup leaves its state folder.
     calls = start_calls(agent_image, stubs, agent)
     assert any(
         line.split()[0] == agent and line.endswith(" --probe") for line in calls
     ), calls
-    assert not any(line.startswith(f"{other} ") for line in calls), calls
+    assert not any(
+        line.startswith(f"{other} ") and line.endswith(" --probe") for line in calls
+    ), calls
     assert (
         sum(line.startswith("sandbox-check-github") for line in calls) == github_checks
     ), calls

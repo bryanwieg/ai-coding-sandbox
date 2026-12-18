@@ -1,11 +1,54 @@
 #!/bin/sh
 # Session proxy entrypoint. sandbox-proxy-config renders the configuration
-# from the base policy and the project's approved additions, and the host's
-# sandbox command reloads it in place with sandbox-proxy-config --reload when
-# the approved policy changes.
-# The image entrypoint runs this script under the lifecycle broker so Squid
-# stops with the session group.
+# from the base policy and the project's policy, preferring the launcher's
+# copy in the state folder. While Squid runs, a poller checks that copy every
+# second and has sandbox-proxy-config --reload apply it in place when it
+# appears, changes or disappears.
+# The image entrypoint runs this script under the lifecycle broker, which
+# signals only this process, so the script passes its stop on to Squid.
 set -eu
 
+state=/etc/squid/state/egress-policy.yaml
+
+# Type and inode catch a copy replaced by rename even when its size is equal.
+stamp() {
+    stat -c '%F %i %s %y %z' "$state" 2>/dev/null || echo absent
+}
+
+# A failed reload keeps the previous configuration and waits for the next change.
+poll() {
+    seen=$1
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    until [ -s /tmp/squid.pid ]; do
+        sleep 0.2 & sleeper=$!
+        wait "$sleeper"
+    done
+    while kill -0 "$squid" 2>/dev/null; do
+        current=$(stamp)
+        if [ "$current" != "$seen" ]; then
+            seen=$current
+            sandbox-proxy-config --reload || :
+        fi
+        sleep 1 & sleeper=$!
+        wait "$sleeper"
+    done
+}
+
+# Stamped before the first render so a change before Squid starts is reloaded.
+seen=$(stamp)
 sandbox-proxy-config
-exec squid -N -f /tmp/squid.conf
+squid -N -f /tmp/squid.conf &
+squid=$!
+trap 'kill -TERM "$squid" 2>/dev/null || :' TERM INT
+poll "$seen" &
+poller=$!
+
+# A trapped signal interrupts wait; wait again until Squid itself has exited.
+status=0
+while kill -0 "$squid" 2>/dev/null; do
+    status=0
+    wait "$squid" || status=$?
+done
+kill -TERM "$poller" 2>/dev/null || :
+wait "$poller" || :
+exit "$status"

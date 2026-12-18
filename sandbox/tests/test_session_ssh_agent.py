@@ -1,6 +1,6 @@
-"""The session-ssh-agent image with throwaway keys: unlock refuses keys with
-loose permissions and loads keys with or without a passphrase; a client with
-only the socket can use the keys. The sidecar serves through key expiry and
+"""The tools image's SSH agent sidecar with throwaway keys: unlock refuses keys
+with loose permissions and loads keys with or without a passphrase; a client
+with only the socket can use the keys. The sidecar serves through key expiry and
 stops with its broker. Needs ssh-keygen on the host."""
 
 import os
@@ -17,7 +17,9 @@ pytestmark = [
     pytest.mark.timeout(300),
 ]
 
-IMAGE = "ai-coding-sandbox-session-ssh-agent:test"
+IMAGE = "ai-coding-sandbox-tools:test"
+# What compose.session.yaml's ssh-agent entrypoint passes sandbox-lifecycle.
+ENTRYPOINT = ["run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
 USER = f"{os.getuid()}:{os.getgid()}"
 PASSPHRASE = "test-passphrase"
 HARDENED = "--network none --user {user} --read-only --cap-drop ALL --security-opt no-new-privileges"
@@ -27,7 +29,7 @@ HARDENED = "--network none --user {user} --read-only --cap-drop ALL --security-o
 def image():
     if not shutil.which("ssh-keygen"):
         pytest.skip("needs ssh-keygen on the host")
-    target_image("session-ssh-agent", IMAGE)
+    target_image("session-tools", IMAGE)
     build()
     return IMAGE
 
@@ -87,7 +89,7 @@ class Agent:
             "run -d --name {name} --label {label} "
             + HARDENED
             + " -v {keys} -v {socket}"
-            " {mount} {image}",
+            " {mount} --entrypoint /usr/local/bin/sandbox-lifecycle {image} {command}",
             name=self.name,
             label=self.label,
             user=USER,
@@ -95,6 +97,7 @@ class Agent:
             socket=f"{socket}:/run/ssh-agent",
             mount=broker.mount("services"),
             image=IMAGE,
+            command=ENTRYPOINT,
         )
         assert started.returncode == 0, started.stderr
 

@@ -1,6 +1,6 @@
-"""The initializer image, without either agent: sandbox-init-config writes the
-project's .sandbox files owned by the runner, and only an explicit build
-target builds."""
+"""The tools image as initializer, without either agent: sandbox-init-config
+writes the project's .sandbox files owned by the runner, and only an explicit
+build target builds."""
 
 import os
 
@@ -13,7 +13,7 @@ pytestmark = [
     pytest.mark.timeout(600),
 ]
 
-IMAGE = "ai-coding-sandbox-init:test"
+IMAGE = "ai-coding-sandbox-tools:test"
 
 
 @pytest.mark.usefixtures("owner_keeping_daemon")
@@ -27,7 +27,7 @@ def test_the_initializer_writes_the_project_files(exec_tmp):
     if uid == 0:
         uid = gid = 7777
         project.chmod(0o777)
-    target_image("session-init", IMAGE)
+    target_image("session-tools", IMAGE)
     result = docker(
         "run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL"
         " --security-opt no-new-privileges --user {user} -v {mount}"
