@@ -1,7 +1,5 @@
-"""Endpoint port validation and approval canonicalization for the https, http
+"""Endpoint port validation and entry canonicalization for the https, http
 and ssh sections, without Docker."""
-
-import hashlib
 
 import pytest
 
@@ -20,18 +18,15 @@ def policy(tmp_path):
         args = [str(HELPER), command, *([kind] if kind else []), str(path)]
         return run(args)
 
-    def hash_of(text):
-        result = helper("hash", text)
-        assert result.returncode == 0, result.stderr
-        return result.stdout.strip()
-
     def accepted(text, kind="project"):
         return helper("check", text, kind).returncode == 0
 
     def additions(text):
-        return helper("additions", text).stdout.splitlines()
+        result = helper("additions", text)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.splitlines()
 
-    helper.hash, helper.accepted, helper.additions = hash_of, accepted, additions
+    helper.accepted, helper.additions = accepted, additions
     return helper
 
 
@@ -39,9 +34,9 @@ BARE_SSH = "ssh:\n  - Server.Example\n"
 
 
 def test_ssh_host_hashes_canonically(policy):
-    expected = hashlib.sha256(b"ssh server.example\n").hexdigest()
-    assert policy.hash(BARE_SSH) == expected
-    assert policy.hash("ssh:\n  - server.example:22\n  - SERVER.EXAMPLE\n") == expected
+    expected = ["ssh server.example"]
+    assert policy.additions(BARE_SSH) == expected
+    assert policy.additions("ssh:\n  - server.example:22\n  - SERVER.EXAMPLE\n") == expected
 
 
 @pytest.mark.parametrize("port", ["2222", "65535"])
@@ -52,11 +47,11 @@ def test_ssh_custom_port_is_accepted_and_approved(policy, port):
     added = policy.additions(text)
     assert f"ssh server.example:{port}" in added
     assert f"ssh 192.0.2.1:{port}" in added
-    assert policy.hash(text) != policy.hash(BARE_SSH)
+    assert added != policy.additions(BARE_SSH)
 
 
 def test_ssh_ports_are_distinct_approvals(policy):
-    assert policy.hash("ssh:\n  - server.example:2222\n") != policy.hash(
+    assert policy.additions("ssh:\n  - server.example:2222\n") != policy.additions(
         "ssh:\n  - server.example:2223\n"
     )
 
@@ -74,12 +69,12 @@ def test_ssh_ports_are_distinct_approvals(policy):
 def test_invalid_ssh_endpoint_is_refused(policy, endpoint):
     text = f"ssh:\n  - {endpoint}\n"
     assert not policy.accepted(text)
-    assert policy("hash", text).returncode != 0
+    assert policy("additions", text).returncode != 0
 
 
 @pytest.mark.parametrize(("section", "default"), [("https", "443"), ("http", "80")])
 def test_default_port_hashes_as_bare_host(policy, section, default):
-    assert policy.hash(f"{section}:\n  - Web.Example\n") == policy.hash(
+    assert policy.additions(f"{section}:\n  - Web.Example\n") == policy.additions(
         f"{section}:\n  - web.example:{default}\n"
     )
 
@@ -94,7 +89,7 @@ def test_https_takes_ports_and_wildcards(policy):
 
 
 def test_sections_with_same_endpoint_are_distinct(policy):
-    assert policy.hash("https:\n  - web.example:8080\n") != policy.hash(
+    assert policy.additions("https:\n  - web.example:8080\n") != policy.additions(
         "http:\n  - web.example:8080\n"
     )
 
@@ -110,7 +105,7 @@ def test_unrestricted_out_and_its_old_name_approve_alike(policy):
     assert policy.additions("unrestricted_out: true\n") == [
         "unrestricted all-destinations"
     ]
-    assert policy.hash("unrestricted: true\n") == policy.hash(
+    assert policy.additions("unrestricted: true\n") == policy.additions(
         "unrestricted_out: true\n"
     )
 
@@ -120,9 +115,9 @@ def test_base_policy_refuses_unrestricted(policy):
 
 
 def test_unrestricted_changes_the_approval_only_when_true(policy):
-    listed = policy.hash("https:\n  - web.example\n")
-    assert policy.hash("https:\n  - web.example\nunrestricted: false\n") == listed
-    assert policy.hash("https:\n  - web.example\nunrestricted: true\n") != listed
+    listed = policy.additions("https:\n  - web.example\n")
+    assert policy.additions("https:\n  - web.example\nunrestricted: false\n") == listed
+    assert policy.additions("https:\n  - web.example\nunrestricted: true\n") != listed
 
 
 def test_unrestricted_ends_the_preceding_section(policy):

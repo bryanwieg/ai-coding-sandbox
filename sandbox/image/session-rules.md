@@ -55,11 +55,11 @@ project's own instructions; where they conflict, these rules win.
   direct route under `SANDBOX_DAEMON_EGRESS=direct` is for the workloads that
   need it, not a way around the proxy for this session's own traffic.
 - Internet access is deny-by-default: the sandbox's base allowlist plus the
-  project's egress policy once the user approved it. When a task needs another
-  destination, including documentation or source code to read, ask the user
-  to add it to `.sandbox/egress-policy.yaml` and approve it, naming the exact
-  host; never work around the allowlist, and never present guesses as the
-  content of a page you could not read.
+  project's egress policy. When a task needs another destination, including
+  documentation or source code to read, ask the user to add it to
+  `.sandbox/egress-policy.yaml`, naming the exact host; never work around the
+  allowlist, and never present guesses as the content of a page you could not
+  read.
 - Never send workspace contents, credentials, tokens, configuration, or logs
   to an external service unless the user explicitly authorizes that exact
   destination and data flow.

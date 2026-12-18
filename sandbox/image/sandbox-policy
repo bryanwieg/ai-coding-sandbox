@@ -1,6 +1,6 @@
 #!/bin/sh
-# Egress policy helper shared by the session proxy, its trust command, and
-# the agent's startup warning.
+# Egress policy helper shared by the session proxy and the agent's startup
+# warning.
 #
 #   sandbox-policy check base|project FILE
 #       Validates FILE. Sections: https (CONNECT, default port 443), http
@@ -9,21 +9,16 @@
 #       A project policy may also have hosts with "  NAME: ADDRESS"
 #       pins, and a top-level "unrestricted_out: true", which allows every
 #       destination through the proxy ("unrestricted" is its older name and
-#       approves identically). A base policy must allow at least one
-#       HTTPS name.
+#       means the same). A base policy must allow at least one HTTPS name.
 #   sandbox-policy additions FILE
 #       Prints the effective entries of a valid FILE, one "SECTION NAME",
 #       "hosts NAME ADDRESS" or "unrestricted all-destinations" line each,
 #       sorted and without duplicates.
 #       Comments and layout do not change the output.
-#   sandbox-policy hash FILE
-#       Prints the SHA-256 of those entries, or nothing when there are none.
-#   sandbox-policy trust-id PATH
-#       Prints the trust store key for a project folder.
 set -eu
 
 usage() {
-    echo 'Usage: sandbox-policy check base|project FILE | additions FILE | hash FILE | trust-id PATH' >&2
+    echo 'Usage: sandbox-policy check base|project FILE | additions FILE' >&2
     exit 2
 }
 
@@ -69,8 +64,7 @@ entries() {
                 fail("invalid " section " port: " port)
                 next
             }
-            # Bare names and their explicit default port are the same entry,
-            # so existing approvals of bare names are preserved.
+            # Bare names and their explicit default port are the same entry.
             print section " " name (port == default_port[section] ? "" : ":" port)
             if (section == "https") https++
             next
@@ -101,15 +95,6 @@ case "$1" in
         [ "$#" -eq 2 ] || usage
         list=$(entries project "$2")
         [ -z "$list" ] || printf '%s\n' "$list" | LC_ALL=C sort -u
-        ;;
-    hash)
-        [ "$#" -eq 2 ] || usage
-        list=$("$0" additions "$2")
-        [ -z "$list" ] || printf '%s\n' "$list" | sha256sum | cut -d ' ' -f 1
-        ;;
-    trust-id)
-        [ "$#" -eq 2 ] || usage
-        printf '%s' "$2" | sha256sum | cut -d ' ' -f 1
         ;;
     *) usage ;;
 esac
