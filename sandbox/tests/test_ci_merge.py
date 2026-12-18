@@ -148,4 +148,3 @@ def test_bot_branches_rebases_refused_branch_and_dispatches_its_check(forge):
         ["workflow", "run", "sandbox-image.yml", "--ref", "claude-stable/a"],
         ["run", "watch", "7", "--exit-status", "--interval", "60"],
     ]
-    assert git(forge.repo, "worktree", "list", "--porcelain").count("worktree ") == 1

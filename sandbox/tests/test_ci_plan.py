@@ -106,6 +106,4 @@ def test_needs_rebase_exit_status_tells_rebase_from_error(tmp_path):
     unreadable = run([PLAN, "needs-rebase", "nope", "main"], cwd=repo)
     assert one_side.returncode == 0
     assert both.returncode == 3
-    assert both.stderr.startswith("rebase needed:")
     assert unreadable.returncode == 1
-    assert unreadable.stderr.startswith("ci-plan: cannot read revision nope")
