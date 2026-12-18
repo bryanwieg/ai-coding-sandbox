@@ -124,6 +124,7 @@ HELP
     case "$1" in
         claude|codex)
             local sandbox_services sandbox_ssh=0 sandbox_group_needs_unlock
+            _sandbox_check_state || return
             _sandbox_prepare_images "$1" || return
             _sandbox_wait_for_group || return
             sandbox_services=$(docker compose --env-file .sandbox/env config --services) || return
@@ -171,6 +172,27 @@ HELP
     return "$sandbox_status"
 }
 
+# Stop before any Compose call when the policy copy's folder is linked or of the
+# wrong kind, or Git tracks a path under it: agents write the project's index,
+# so a tracked copy could carry a policy the owner never launched with.
+_sandbox_check_state() {
+    local state=.sandbox/state copy=.sandbox/state/egress-policy.yaml
+    if [ -L "$state" ] || { [ -e "$state" ] && [ ! -d "$state" ]; }; then
+        echo "sandbox: $state must be a real folder, not a link or a file." >&2
+        echo "  Run: rm -r $state" >&2
+        return 1
+    fi
+    if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -f "$copy" ]; }; then
+        echo "sandbox: $copy must be a regular file, not a link or a folder." >&2
+        echo "  Run: rm -r $copy" >&2
+        return 1
+    fi
+    if [ -n "$(git ls-files -- "$state" 2>/dev/null)" ]; then
+        echo "sandbox: Git tracks a path under $state, which holds only the untracked policy copy." >&2
+        echo "  Run: git rm -r --cached $state, then commit." >&2
+        return 1
+    fi
+}
 # Pull and build before anything starts the broker's startup window.
 _sandbox_prepare_images() {
     local sandbox_output sandbox_result
@@ -389,7 +411,7 @@ sandbox-prune() {
     sandbox_candidates=$(docker image ls --no-trunc --digests \
         --format '{{.ID}} {{.Tag}} {{.Digest}}' "$sandbox_repository" 2>/dev/null) || return 0
     while read -r sandbox_id sandbox_tag sandbox_digest; do
-        [ -n "$sandbox_id" ] && [ "$sandbox_tag" = '<none>' ] || continue
+        { [ -n "$sandbox_id" ] && [ "$sandbox_tag" = '<none>' ]; } || continue
         case "$sandbox_digest" in sha256:*) ;; *) continue ;; esac
         ! printf '%s\n' "$sandbox_keep" | grep -Fxq "$sandbox_id" || continue
         docker image rm "$sandbox_repository@$sandbox_digest" >/dev/null 2>&1 &&
