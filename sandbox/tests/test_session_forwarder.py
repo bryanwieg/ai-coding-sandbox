@@ -12,7 +12,7 @@ import urllib.request
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_name, wait_until
+from conftest import docker, docker_name, target_image, wait_until
 from lifecycle import Lifecycle
 from lifecycle import build as build_lifecycle
 from session_daemon import Daemon
@@ -35,12 +35,7 @@ def setup(label, run_id):
     networks, and a daemon serving HTTP on BASE to BASE+2 and UDP echo on
     UDP_BASE and UDP_BASE+1."""
     build_daemon()
-    built = docker(
-        "build --quiet --target session-forwarder --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert built.returncode == 0, built.stderr
+    target_image("session-forwarder", IMAGE)
     build_lifecycle()
     broker = Lifecycle(f"{run_id}-forwarder-broker", label)
     broker.start()

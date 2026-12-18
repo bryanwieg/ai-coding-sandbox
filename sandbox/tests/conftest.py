@@ -36,9 +36,11 @@ CACHE = ["--tmpfs", "/cache:rw,exec,nosuid,nodev,mode=1777"]
 def pytest_addoption(parser):
     parser.addoption(
         "--image",
-        default=None,
-        help="agent image the image tests run against; by default the "
-        f"checkout's agent target is built as {AGENT_IMAGE}",
+        action="append",
+        default=[],
+        metavar="[TARGET=]REF",
+        help="image the image tests use for Dockerfile TARGET (default agent) "
+        "instead of building it from the checkout; repeatable",
     )
 
 
@@ -94,20 +96,22 @@ def owner_keeping_daemon():
         )
 
 
-@pytest.fixture(scope="session")
-def agent_image(request):
-    """The agent image under test: the --image tag, or the checkout's agent
-    target, built once per run."""
-    image = request.config.getoption("--image")
-    if image:
-        return image
+def target_image(target, tag):
+    """TAG, holding Dockerfile TARGET built from the checkout."""
     build = docker(
-        "build --quiet --target agent --tag {tag} {context}",
-        tag=AGENT_IMAGE,
+        "build --quiet --target {target} --tag {tag} {context}",
+        target=target,
+        tag=tag,
         context=SANDBOX,
     )
     assert build.returncode == 0, build.stderr
-    return AGENT_IMAGE
+    return tag
+
+
+@pytest.fixture(scope="session")
+def agent_image():
+    """The agent image under test, got once per run."""
+    return target_image("agent", AGENT_IMAGE)
 
 
 def in_container(image, script, options=(), user="", entrypoint=True):

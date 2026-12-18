@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_name, run
+from conftest import docker, docker_name, run, target_image
 from lifecycle import Lifecycle, build
 
 pytestmark = [
@@ -27,12 +27,7 @@ HARDENED = "--network none --user {user} --read-only --cap-drop ALL --security-o
 def image():
     if not shutil.which("ssh-keygen"):
         pytest.skip("needs ssh-keygen on the host")
-    built = docker(
-        "build --quiet --target session-ssh-agent --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert built.returncode == 0, built.stderr
+    target_image("session-ssh-agent", IMAGE)
     build()
     return IMAGE
 

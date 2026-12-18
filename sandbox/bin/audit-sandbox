@@ -14,11 +14,14 @@
 # shellcheck disable=SC2016
 set -eu
 
-case "${1:-}" in
-    '') audit_docker=true ;;
-    --no-docker) audit_docker=false ;;
-    *) echo "Usage: $0 [--no-docker]" >&2; exit 2 ;;
-esac
+audit_docker=true
+for option in "$@"; do
+    case "$option" in
+        --no-docker) audit_docker=false ;;
+        --no-build) ;;
+        *) echo "Usage: $0 [--no-docker] [--no-build]" >&2; exit 2 ;;
+    esac
+done
 
 root_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # Pulled through the proxy from Docker Hub, which the base policy allows.
