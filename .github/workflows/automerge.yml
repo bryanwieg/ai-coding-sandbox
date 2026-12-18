@@ -1,14 +1,20 @@
 name: Auto-merge
 
-# A pull request labeled automerge (a merge commit, keeping its commits) or
-# automerge-squash (one squashed commit) merges once the Sandbox image
-# workflow has passed on its head commit. Labeling is the request to merge,
+# Sweeps every open, ready pull request that is Dependabot's or labeled
+# automerge (a merge commit, keeping its commits) or automerge-squash (one
+# squashed commit; Dependabot's always squash) and merges each whose head
+# commit's latest Sandbox image run passed. Labeling is the request to merge,
 # so add a label only to a pull request that should be merged and released.
-# The check runs when that workflow completes and when a label is added
-# after it passed. A pull request outside its paths never gets that run, so
-# it is never merged here. Dependabot's pull requests have their own
-# workflow, dependabot-automerge.yml. This workflow never checks out or runs
-# pull request code.
+# The sweep runs when that workflow completes and when a label is added. A
+# pull request that changes image inputs while main's image inputs moved
+# since its merge base is refused (ci-plan needs-rebase): its owner rebases
+# it, Dependabot on the comment left here.
+#
+# Every merging workflow merges only in a job of the concurrency group merge,
+# so merges run one at a time. GitHub keeps one pending job per group and
+# cancels the older one, so each job sweeps every pull request and the last
+# one covers the cancelled ones. This workflow checks out main only; pull
+# request commits are fetched as git objects, never checked out or run.
 on:
   workflow_run:
     workflows: ["Sandbox image"]
@@ -21,71 +27,114 @@ permissions:
   contents: write
   pull-requests: write
 
-concurrency:
-  group: automerge-${{ github.event.pull_request.number || github.event.workflow_run.head_branch }}
-
 jobs:
   merge:
     if: >-
       (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'pull_request_target' &&
         (github.event.label.name == 'automerge' || github.event.label.name == 'automerge-squash'))
     runs-on: ubuntu-24.04
+    concurrency:
+      group: merge
+      cancel-in-progress: false
     steps:
-      - name: Merge a labeled pull request whose checks passed
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge every eligible pull request whose checks passed
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
         run: |
           set -euo pipefail
 
-          if [[ -z "${PR_NUMBER:-}" ]]; then
-            echo "No pull request associated with this event"
-            exit 0
-          fi
+          # Run main's rule on fresh objects; refusals other than a rebase
+          # are errors of the check itself.
+          rebase_checked() {
+            local number="$1" head="$2" dependabot="$3" out
+            if ! git fetch -q --no-tags origin \
+              +refs/heads/main:refs/remotes/origin/main "refs/pull/$number/head" ||
+              ! out="$(sandbox/bin/ci-plan needs-rebase "$head" origin/main 2>&1)"; then
+              if [[ "${out:-}" != "rebase needed"* ]]; then
+                echo "PR #$number: cannot check $head: ${out:-fetch failed}" >&2
+                return 2
+              fi
+              echo "PR #$number: $out"
+              if [[ "$dependabot" == true ]]; then
+                gh pr comment "$number" --body "@dependabot rebase"
+              fi
+              return 1
+            fi
+          }
 
-          pr="$(gh pr view "$PR_NUMBER" --json state,isDraft,headRefOid,author,labels)"
-          state="$(jq -r .state <<<"$pr")"
-          draft="$(jq -r .isDraft <<<"$pr")"
-          head="$(jq -r .headRefOid <<<"$pr")"
-          author="$(jq -r .author.login <<<"$pr")"
-          labels="$(jq -r '.labels[].name' <<<"$pr")"
+          # Another merge landing seconds earlier makes GitHub refuse this
+          # one with "Base branch was modified"; retry only that refusal.
+          merge_one() {
+            local number="$1" head="$2" method="$3" dependabot="$4" attempt out status
+            for attempt in 1 2 3 4 5; do
+              status=0
+              rebase_checked "$number" "$head" "$dependabot" || status=$?
+              case "$status" in
+                1) return 1 ;;
+                2) return 2 ;;
+              esac
+              # --match-head-commit refuses the merge if a commit was pushed
+              # after the checks ran.
+              if out="$(gh pr merge "$number" "$method" --delete-branch \
+                --match-head-commit "$head" 2>&1)"; then
+                echo "$out"
+                return 0
+              fi
+              echo "PR #$number: $out" >&2
+              if [[ "$out" != *"Base branch was modified"* || "$attempt" == 5 ]]; then
+                return 2
+              fi
+              sleep $((attempt * 5))
+            done
+          }
 
-          if [[ "$state" != OPEN || "$draft" == true ]]; then
-            echo "PR #$PR_NUMBER is not an open, ready pull request"
-            exit 0
-          fi
-          case "$author" in
-            dependabot|dependabot\[bot\]|app/dependabot)
-              echo "Dependabot pull requests merge through dependabot-automerge.yml"
-              exit 0
-              ;;
-          esac
-          if grep -Fxq automerge-squash <<<"$labels"; then
-            method=--squash
-          elif grep -Fxq automerge <<<"$labels"; then
-            method=--merge
-          else
-            echo "PR #$PR_NUMBER has no auto-merge label"
-            exit 0
-          fi
+          prs="$(gh pr list --state open --limit 200 \
+            --json number,isDraft,headRefOid,headRefName,author,labels --jq '
+              .[] | select(.isDraft | not)
+              | (.author.login | IN("dependabot", "dependabot[bot]", "app/dependabot")) as $bot
+              | [.labels[].name] as $labels
+              | (if $bot or ($labels | index("automerge-squash")) then "--squash"
+                 elif ($labels | index("automerge")) then "--merge"
+                 else empty end) as $method
+              | [.number, .headRefOid, $method, $bot, .headRefName] | @tsv')"
 
-          # The latest Sandbox image run on the head commit must have passed.
-          conclusion="$(gh api \
-            "repos/$GH_REPO/actions/workflows/sandbox-image.yml/runs?event=pull_request&head_sha=$head" \
-            --jq '.workflow_runs | sort_by(.created_at) | last | .conclusion // ""')"
-          if [[ "$conclusion" != success ]]; then
-            echo "Checks on $head have not passed yet (${conclusion:-none}); waiting for them"
-            exit 0
-          fi
-
-          # --match-head-commit refuses the merge if a commit was pushed
-          # after the checks ran.
-          gh pr merge "$PR_NUMBER" "$method" --delete-branch --match-head-commit "$head"
+          merged=0
+          failed=0
+          while IFS=$'\t' read -r -u 3 number head method dependabot branch; do
+            [[ -n "$number" ]] || continue
+            echo "PR #$number ($branch) at $head"
+            # The latest Sandbox image run on the head commit, of any event,
+            # must have passed.
+            if ! conclusion="$(gh api \
+              "repos/$GH_REPO/actions/workflows/sandbox-image.yml/runs?head_sha=$head" \
+              --jq '.workflow_runs | sort_by(.created_at) | last | .conclusion // ""')"; then
+              echo "PR #$number: cannot read the runs on $head" >&2
+              failed=1
+              continue
+            fi
+            if [[ "$conclusion" != success ]]; then
+              echo "PR #$number: checks on $head have not passed (${conclusion:-none})"
+              continue
+            fi
+            status=0
+            merge_one "$number" "$head" "$method" "$dependabot" || status=$?
+            case "$status" in
+              0) merged=$((merged + 1)) ;;
+              2) failed=1 ;;
+            esac
+          done 3<<<"$prs"
 
           # Merges made with GITHUB_TOKEN do not trigger push workflows, so
-          # dispatch the release, which rebuilds every image.
-          gh workflow run release.yml --ref main
+          # dispatch the release, which ships main's candidates.
+          if ((merged > 0)); then
+            gh workflow run release.yml --ref main
+          fi
+          exit "$failed"
