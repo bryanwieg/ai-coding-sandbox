@@ -179,8 +179,7 @@ services:
       docker: {condition: service_healthy, required: false}
       publish: {condition: service_started, required: false}
       ssh-agent: {condition: service_started, required: false}
-      claude-state-init: {condition: service_completed_successfully}
-      codex-state-init: {condition: service_completed_successfully}
+      state-init: {condition: service_completed_successfully}
     environment:
       <<: *agent-environment
       SANDBOX_AGENT: claude
@@ -213,10 +212,11 @@ services:
       GH_CONFIG_DIR: /home/agent/.codex/gh
     volumes: *agent-volumes
 
-  # Give the shared state volume and the project's cache volume, created
-  # root-owned, to the runtime user. Ownership is changed only when a volume root is not already theirs. Also
-  # create the certificate folder agents mount, before the daemon ever runs.
-  claude-state-init:
+  # Give both shared state volumes and the project's cache volume, created
+  # root-owned, to the runtime user. Ownership is changed only when a volume
+  # root is not already theirs. Also create the certificate folder agents
+  # mount, before the daemon ever runs.
+  state-init:
     <<: *state-init
     image: ghcr.io/bryanwieg/ai-coding-sandbox:agent-latest
     environment:
@@ -224,22 +224,9 @@ services:
       SANDBOX_STATE_OWNER: "${SANDBOX_UID}:${SANDBOX_GID}"
       SANDBOX_STATE_CHOWN: if-needed
       SANDBOX_DOCKER_CERTS_DIR: /certs
-      SANDBOX_OWNED_DIRS: /cache
+      SANDBOX_OWNED_DIRS: /home/agent/.codex /cache
     volumes:
       - {type: volume, source: claude-state, target: /home/agent/.claude}
-      - {type: volume, source: docker-certs, target: /certs}
-      - *cache
-
-  codex-state-init:
-    <<: *state-init
-    image: ghcr.io/bryanwieg/ai-coding-sandbox:agent-latest
-    environment:
-      SANDBOX_STATE_DIR: /home/agent/.codex
-      SANDBOX_STATE_OWNER: "${SANDBOX_UID}:${SANDBOX_GID}"
-      SANDBOX_STATE_CHOWN: if-needed
-      SANDBOX_DOCKER_CERTS_DIR: /certs
-      SANDBOX_OWNED_DIRS: /cache
-    volumes:
       - {type: volume, source: codex-state, target: /home/agent/.codex}
       - {type: volume, source: docker-certs, target: /certs}
       - *cache

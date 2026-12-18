@@ -38,8 +38,8 @@ A session is a set of Compose services, all from the sandbox's images:
 - **`ssh-agent`** (profile `ssh`): holds the user's unlocked SSH keys. This
   session gets only its socket (`SSH_AUTH_SOCK`), never the keys.
 - One-shot services the user runs on the host: `trust` (approves the egress
-  policy), `ssh-unlock` (loads SSH keys), and `*-state-init` (prepares
-  volumes before each start).
+  policy), `ssh-unlock` (loads SSH keys), and `state-init` (prepares
+  the volumes before each start).
 
 Sessions of either agent in the same project share one session group.
 The broker starts first and stops the group's services shortly after the

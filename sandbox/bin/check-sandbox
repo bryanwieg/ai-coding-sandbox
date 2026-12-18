@@ -38,7 +38,7 @@ other_volume=$(check_project=sandbox-check-other render_session -f "$session_fil
 printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg other_volume "$other_volume" --arg keys /tmp/sandbox-check-keys '
     def root: test("^(0(:|$)|root(:|$))");
     def caps($name):
-        if ($name | test("-state-init$")) then ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+        if $name == "state-init" then ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
         elif $name == "docker" then ["SETGID", "SETUID"]
         else [] end;
     def nets: (.networks // {}) | keys;
@@ -47,8 +47,8 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     $s.lifecycle as $broker |
     [$s | to_entries[] | .key as $name | .value.volumes[]? |
         select(.source == "lifecycle") | {service: $name, mount: .}] as $socket_mounts |
-    (($s | keys) == ["claude", "claude-state-init", "codex", "codex-state-init", "docker",
-        "egress-proxy", "lifecycle", "publish", "ssh-agent", "ssh-unlock", "trust"]) and
+    (($s | keys) == ["claude", "codex", "docker", "egress-proxy", "lifecycle", "publish",
+        "ssh-agent", "ssh-unlock", "state-init", "trust"]) and
     all($s | to_entries[]; .key as $name | .value |
         (.read_only == true) and
         (.cap_drop == ["ALL"]) and
@@ -60,8 +60,8 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         ([ (.volumes // [])[] | select(((.source // "") + " " + .target) | test("docker\\.sock")) ] | length == 0) and
         (if $name == "docker" then true
          else (.security_opt | index("no-new-privileges:true") != null) end) and
-        (if (.user | root) then ($name | test("-state-init$|^trust$")) else true end) and
-        (if ($name | test("-state-init$|^trust$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
+        (if (.user | root) then ($name | test("^state-init$|^trust$")) else true end) and
+        (if ($name | test("^state-init$|^trust$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
         (if $name == "publish" then true else ((.ports // []) | length == 0) end) and
         (if ([ (.volumes // [])[] | select(.target == "/keys") ] | length > 0)
          then ($name | test("^ssh-")) and all(.volumes[] | select(.target == "/keys"); .read_only == true)
@@ -145,11 +145,19 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         ([ .volumes[] | select(.target == "/cache") | .source ] == ["cache"]) and
         ([ .volumes[] | select(.source == "docker-certs") | [.read_only, .volume.subpath] ] == [[true, "client"]]) and
         (.depends_on["egress-proxy"].condition == "service_healthy") and
-        (.depends_on["claude-state-init"].condition == "service_completed_successfully") and
-        (.depends_on["codex-state-init"].condition == "service_completed_successfully") and
-        ([ $s["\($name)-state-init"].volumes[] | [.type, .source, .target] ] | sort ==
-            ([["volume", "\($name)-state", "/home/agent/.\($name)"], ["volume", "docker-certs", "/certs"],
-              ["volume", "cache", "/cache"]] | sort)))
+        (.depends_on["state-init"].condition == "service_completed_successfully")) and
+    # One state-init run prepares both state volumes, the certificates and the cache.
+    ($s["state-init"] |
+        (.profiles == null) and
+        (.image == $s.claude.image) and
+        (.entrypoint == ["/usr/local/bin/sandbox-initialize-state"]) and
+        (.environment.SANDBOX_STATE_DIR == "/home/agent/.claude") and
+        ((.environment.SANDBOX_OWNED_DIRS | split(" ") | sort) == ["/cache", "/home/agent/.codex"]) and
+        (.environment.SANDBOX_STATE_CHOWN == "if-needed") and
+        (.environment.SANDBOX_DOCKER_CERTS_DIR == "/certs") and
+        ([ .volumes[] | [.type, .source, .target] ] | sort ==
+            ([["volume", "claude-state", "/home/agent/.claude"], ["volume", "codex-state", "/home/agent/.codex"],
+              ["volume", "docker-certs", "/certs"], ["volume", "cache", "/cache"]] | sort)))
 ' >/dev/null
 
 # Direct daemon egress gives the daemon alone its own uplink: agents stay

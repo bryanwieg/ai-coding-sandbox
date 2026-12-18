@@ -20,15 +20,11 @@ services:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
-  claude-state-init:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
   codex:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
-  codex-state-init:
+  state-init:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}

@@ -127,7 +127,7 @@ session() {
 # has already tagged its candidates under the dev overlay's image names.
 if [ "$audit_build" = true ]; then
     # shellcheck disable=SC2086
-    docker compose --env-file .sandbox/env build --quiet claude claude-state-init codex codex-state-init $session_services
+    docker compose --env-file .sandbox/env build --quiet claude codex state-init $session_services
 fi
 
 for agent in claude codex; do
