@@ -237,7 +237,7 @@ def test_the_base_policy(proxy):
     )
 
 
-def test_an_addition_applies_once_approved(proxy):
+def test_a_project_addition_applies(proxy):
     proxy.write(FAKE)
     proxy.start()
     # The never-approved addition applies and its hosts pin routes to the address.
@@ -377,7 +377,7 @@ def test_web_entries_allow_only_their_ports_and_methods(proxy):
     )
 
 
-def test_an_approved_unrestricted_policy_allows_every_destination(proxy):
+def test_an_unrestricted_policy_allows_every_destination(proxy):
     proxy.write("unrestricted: true\nhosts:\n  anything.example: {upstream}\n")
     proxy.start()
     assert proxy.status("anything.example", 2223) == "200"

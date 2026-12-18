@@ -33,14 +33,14 @@ def policy(tmp_path):
 BARE_SSH = "ssh:\n  - Server.Example\n"
 
 
-def test_ssh_host_hashes_canonically(policy):
+def test_ssh_host_is_listed_canonically(policy):
     expected = ["ssh server.example"]
     assert policy.additions(BARE_SSH) == expected
     assert policy.additions("ssh:\n  - server.example:22\n  - SERVER.EXAMPLE\n") == expected
 
 
 @pytest.mark.parametrize("port", ["2222", "65535"])
-def test_ssh_custom_port_is_accepted_and_approved(policy, port):
+def test_ssh_custom_port_is_accepted_and_listed(policy, port):
     text = f"https:\n  - base.example\nssh:\n  - Server.Example:{port}\n  - 192.0.2.1:{port}\n"
     assert policy.accepted(text, "project")
     assert policy.accepted(text, "base")
@@ -50,7 +50,7 @@ def test_ssh_custom_port_is_accepted_and_approved(policy, port):
     assert added != policy.additions(BARE_SSH)
 
 
-def test_ssh_ports_are_distinct_approvals(policy):
+def test_ssh_ports_are_distinct_entries(policy):
     assert policy.additions("ssh:\n  - server.example:2222\n") != policy.additions(
         "ssh:\n  - server.example:2223\n"
     )
@@ -73,7 +73,7 @@ def test_invalid_ssh_endpoint_is_refused(policy, endpoint):
 
 
 @pytest.mark.parametrize(("section", "default"), [("https", "443"), ("http", "80")])
-def test_default_port_hashes_as_bare_host(policy, section, default):
+def test_default_port_is_the_bare_host(policy, section, default):
     assert policy.additions(f"{section}:\n  - Web.Example\n") == policy.additions(
         f"{section}:\n  - web.example:{default}\n"
     )
@@ -100,7 +100,7 @@ def test_retired_http_8888_is_refused(policy):
     assert "http_8888 is retired" in result.stderr
 
 
-def test_unrestricted_out_and_its_old_name_approve_alike(policy):
+def test_unrestricted_out_and_its_old_name_are_alike(policy):
     assert policy.accepted("unrestricted_out: true\n")
     assert policy.additions("unrestricted_out: true\n") == [
         "unrestricted all-destinations"
@@ -114,7 +114,7 @@ def test_base_policy_refuses_unrestricted(policy):
     assert not policy.accepted("https:\n  - base.example\nunrestricted: true\n", "base")
 
 
-def test_unrestricted_changes_the_approval_only_when_true(policy):
+def test_unrestricted_changes_the_entries_only_when_true(policy):
     listed = policy.additions("https:\n  - web.example\n")
     assert policy.additions("https:\n  - web.example\nunrestricted: false\n") == listed
     assert policy.additions("https:\n  - web.example\nunrestricted: true\n") != listed
