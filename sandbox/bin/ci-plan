@@ -14,9 +14,10 @@ that pytest can check instead of inline in workflow steps.
                                               sandbox/docker-bake.json.
   ci-plan candidates IMAGE HASH               Prints NAME=sha256:<hex> for
                                               each IMAGE:candidate-HASH-NAME.
-  ci-plan needs-rebase HEAD [MAIN]            Exits 1 when HEAD and MAIN
+  ci-plan needs-rebase HEAD [MAIN]            Exits 3 when HEAD and MAIN
                                               (origin/main) both changed image
-                                              inputs since their merge base.
+                                              inputs since their merge base,
+                                              0 when not and 1 on an error.
   ci-plan stale-candidates [--days N] [--keep HASH]  < versions json
                                               Prints the ids of package
                                               versions that only carry
@@ -186,7 +187,8 @@ def needs_rebase(args):
             f" since their merge base {base}",
             file=sys.stderr,
         )
-        return 1
+        # Not 1, which main() returns for an error, so callers need no stderr match.
+        return 3
     return 0
 
 
