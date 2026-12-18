@@ -5,7 +5,7 @@ address; https, http and ssh entries allow only their own port and method; an
 unrestricted policy allows every destination; invalid policies fall back to
 the base policy; the proxy reloads a changed policy in place keeping its
 connections, and stops with the session group, even with an open CONNECT
-tunnel. The trust command still records approvals, which the proxy ignores."""
+tunnel."""
 
 import time
 
@@ -18,7 +18,6 @@ pytestmark = [pytest.mark.docker, pytest.mark.timeout(600)]
 
 IMAGE = "ai-coding-sandbox-session-proxy:test"
 BUSYBOX = "busybox:1.37"
-FOLDER = "/projects/demo"
 ALLOWED = "allowed"  # any status but 403
 DETACHED_STARTED = (
     "until [ -s /tmp/detached.pid ] && pid=$(cat /tmp/detached.pid) &&"
@@ -69,8 +68,7 @@ def network(label, run_id):
 
 
 class Proxy:
-    """The proxy for one test, with its own project policy file and trust
-    volume, created empty like the real one."""
+    """The proxy for one test, with its own project policy file."""
 
     def __init__(self, network, folder):
         self.network = network["name"]
@@ -78,15 +76,8 @@ class Proxy:
         self.broker = network["broker"]
         self.label = network["label"]
         self.name = f"{network['run_id']}-proxy"
-        self.trust_volume = f"{network['run_id']}-trust-{folder.name}"
         self.policy = folder / "egress-policy.yaml"
         self.policy.write_text("")
-        created = docker(
-            "volume create --label {label} {name}",
-            label=self.label,
-            name=self.trust_volume,
-        )
-        assert created.returncode == 0, created.stderr
 
     def write(self, text):
         """Replace the policy, keeping the file the proxy mounts; {upstream}
@@ -97,22 +88,20 @@ class Proxy:
         with self.policy.open("a") as policy:
             policy.write(text)
 
-    def start(self, folder=FOLDER, broker=None):
-        """(Re)start the proxy for project FOLDER and wait for squid."""
+    def start(self, broker=None):
+        """(Re)start the proxy and wait for squid."""
         docker("rm -f -v {name}", name=self.name)
         started = docker(
             "run -d --name {name} --label {label} --network {network} --network-alias egress-proxy"
             " --user 13:13 --read-only --cap-drop ALL --security-opt no-new-privileges"
             " --tmpfs /run --tmpfs /tmp:mode=1777 {mount}"
             " --tmpfs /var/log/squid:uid=13,gid=13,mode=0755 --tmpfs /var/spool/squid:uid=13,gid=13,mode=0755"
-            " -v {policy}:/etc/squid/project-policy.yaml:ro -v {trust}:/trust:ro -e HOST_PWD={folder} {image}",
+            " -v {policy}:/etc/squid/project-policy.yaml:ro {image}",
             name=self.name,
             label=self.label,
             network=self.network,
             mount=(broker or self.broker).mount("services"),
             policy=self.policy,
-            trust=self.trust_volume,
-            folder=folder,
             image=IMAGE,
         )
         assert started.returncode == 0, started.stderr
@@ -126,26 +115,6 @@ class Proxy:
     def logs(self):
         result = docker("logs {name}", name=self.name)
         return result.stdout + result.stderr
-
-    def trust(self, answer, *args, folder=FOLDER):
-        """Run the trust command for FOLDER with ANSWER on its input."""
-        result = docker(
-            "run --rm -i --label {label} --network none --user 0:0 --read-only --cap-drop ALL"
-            " --security-opt no-new-privileges -v {policy}:/etc/squid/project-policy.yaml:ro"
-            " -v {trust}:/trust -e HOST_PWD={folder} --entrypoint sandbox-trust {image} {args}",
-            input=f"{answer}\n",
-            label=self.label,
-            policy=self.policy,
-            trust=self.trust_volume,
-            folder=folder,
-            image=IMAGE,
-            args=list(args),
-        )
-        return result.returncode, result.stdout + result.stderr
-
-    def approve(self):
-        status, output = self.trust("", "--yes")
-        assert status == 0 and "Approved." in output, output
 
     def client(self, script, detach=False):
         """Run SCRIPT in a busybox client on the network; returns its output
@@ -272,49 +241,15 @@ def test_an_addition_applies_once_approved(proxy):
     assert proxy.tunnel("fake.example") == "pinned-ok"
     assert "applying the project egress policy" in proxy.logs()
     assert "approv" not in proxy.logs()
-    assert "Not approved" in proxy.trust("n")[1]
-    assert "Approved." in proxy.trust("y")[1]
-
-
-def test_approval_is_tied_to_the_project_folder(proxy):
-    proxy.write(FAKE)
-    proxy.approve()
-    assert "Not approved" in proxy.trust("n", folder="/projects/other")[1]
-    proxy.start("/projects/other")
-    assert proxy.status("fake.example") == "200"
-
-
-def test_a_comment_edit_keeps_the_approval(proxy):
-    proxy.write(FAKE)
-    proxy.approve()
-    proxy.append("# a comment\n")
-    proxy.start()
-    assert proxy.status("fake.example") == "200"
-    assert "already approved" in proxy.trust("y")[1]
-
-
-def test_a_new_name_withdraws_the_approval(proxy):
-    proxy.write(FAKE)
-    proxy.approve()
-    proxy.append("ssh:\n  - new.example\n")
-    proxy.start()
-    assert proxy.status("fake.example") == "200"
-    # The trust command shows what changed since the last approval.
-    assert "+ ssh new.example" in proxy.trust("n")[1]
 
 
 def test_an_invalid_policy_falls_back_to_the_base_policy(proxy):
     proxy.write(FAKE)
-    proxy.approve()
     proxy.append("bogus line\n")
     proxy.start()
     assert "invalid; using the base policy only" in proxy.logs()
     assert proxy.status("fake.example") == "403"
     assert proxy.status("api.anthropic.com") not in (None, "403")
-    assert "Fix the project egress policy" in proxy.trust("y")[1]
-    assert proxy.trust("", "--yes")[0] != 0, (
-        "automatic approval accepted an invalid policy"
-    )
 
 
 def test_ssh_entries_allow_only_their_ports(proxy):
@@ -323,21 +258,20 @@ def test_ssh_entries_allow_only_their_ports(proxy):
         "hosts:\n  standard.example: {upstream}\n  custom.example: {upstream}\n"
         "  other.example: {upstream}\n  unlisted.example: {upstream}\n"
     )
-    proxy.approve()
     proxy.start()
     s = proxy.status
     assert not proxy.mismatches(
         [
             ("a bare SSH name allows port 22", "200", s, "standard.example", 22),
             (
-                "an approved custom SSH port is allowed",
+                "a listed custom SSH port is allowed",
                 "200",
                 s,
                 "custom.example",
                 2222,
             ),
             (
-                "an IPv4 SSH endpoint allows its approved port",
+                "an IPv4 SSH endpoint allows its listed port",
                 "200",
                 s,
                 proxy.upstream,
@@ -358,13 +292,13 @@ def test_ssh_entries_allow_only_their_ports(proxy):
                 2223,
             ),
             (
-                "an unlisted host cannot use an approved SSH port",
+                "an unlisted host cannot use a listed SSH port",
                 "403",
                 s,
                 "unlisted.example",
                 2222,
             ),
-            ("SSH approval does not grant HTTPS", "403", s, "custom.example", 443),
+            ("an SSH entry does not grant HTTPS", "403", s, "custom.example", 443),
         ]
     )
     proxy.write(
@@ -380,7 +314,6 @@ def test_web_entries_allow_only_their_ports_and_methods(proxy):
         "https:\n  - tls.example:8443\nhttp:\n  - plain.example\n  - alt.example:8888\n"
         "hosts:\n  tls.example: {upstream}\n  plain.example: {upstream}\n  alt.example: {upstream}\n"
     )
-    proxy.approve()
     proxy.start()
     s, h = proxy.status, proxy.http_status
     assert not proxy.mismatches(
@@ -406,8 +339,8 @@ def test_web_entries_allow_only_their_ports_and_methods(proxy):
                 "alt.example",
                 8888,
             ),
-            ("http approval does not grant CONNECT", "403", s, "alt.example", 8888),
-            ("https approval does not grant plain HTTP", "403", h, "tls.example", 8443),
+            ("an http entry does not grant CONNECT", "403", s, "alt.example", 8888),
+            ("an https entry does not grant plain HTTP", "403", h, "tls.example", 8443),
             (
                 "base https names do not allow plain HTTP",
                 "403",
@@ -430,12 +363,6 @@ def test_an_approved_unrestricted_policy_allows_every_destination(proxy):
     assert proxy.status("anything.example", 2223) == "200"
     assert proxy.http_status("anything.example", 8443) == "200"
     assert "the project policy is unrestricted" in proxy.logs()
-    assert "WARNING: this policy is unrestricted" in proxy.trust("n")[1]
-
-
-def test_a_policy_that_adds_nothing_needs_no_approval(proxy):
-    proxy.write("# only comments\n")
-    assert "adds nothing" in proxy.trust("y")[1]
 
 
 def test_a_reload_applies_the_policy_in_place(proxy):
@@ -477,7 +404,6 @@ def fresh_broker(network, request):
 
 def test_the_proxy_drains_with_an_open_tunnel(proxy, fresh_broker):
     proxy.write(FAKE)
-    proxy.approve()
     proxy.start(broker=fresh_broker)
     connect = (
         "CONNECT fake.example:443 HTTP/1.1\\r\\nHost: fake.example:443\\r\\n\\r\\n"

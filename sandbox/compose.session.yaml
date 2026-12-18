@@ -9,8 +9,8 @@
 # resolve inside Compose's download cache, not the project.
 #
 # Profiles: claude and codex (selected by the run command), docker (the
-# session daemon), publish (ports to the host), ssh (the ssh-agent sidecar and
-# ssh-unlock), and tools (trust). Shared state lives in external volumes
+# session daemon), publish (ports to the host) and ssh (the ssh-agent sidecar
+# and ssh-unlock). Shared state lives in external volumes
 # created once per machine; see the sandbox README. The lifecycle service
 # coordinates each project's session group.
 #
@@ -111,11 +111,6 @@ x-client-mounts:
     source: ssh-socket
     target: /run/ssh-agent
     read_only: true
-  - &trust-store
-    type: volume
-    source: trust
-    target: /run/sandbox-trust
-    read_only: true
   # This project's build caches and scratch space (Go's GOPATH, GOCACHE and
   # GOTMPDIR), where builds may execute since /tmp is noexec. Compose names
   # the volume after the project, so no other project's session mounts it.
@@ -197,7 +192,6 @@ services:
       - {type: bind, source: "${PWD}/.sandbox/ssh", target: /home/agent/.ssh, read_only: true, bind: {create_host_path: false}}
       - *docker-client-certs
       - *ssh-socket
-      - *trust-store
 
   codex:
     <<: *agent-service
@@ -231,15 +225,13 @@ services:
       - {type: volume, source: docker-certs, target: /certs}
       - *cache
 
-  # The only route out: the base policy plus this project's approved additions.
+  # The only route out: the base policy plus this project's additions.
   egress-proxy:
     <<: *hardened
     image: ghcr.io/bryanwieg/ai-coding-sandbox:proxy-latest
     depends_on:
       lifecycle: {condition: service_healthy}
     user: "13:13"
-    environment:
-      HOST_PWD: "${PWD}"
     tmpfs:
       - /run
       - /tmp:mode=1777
@@ -248,7 +240,6 @@ services:
     volumes:
       - &lifecycle-services {type: volume, source: lifecycle, target: /run/sandbox-lifecycle, read_only: true, volume: {subpath: services}}
       - {type: bind, source: "${PWD}/.sandbox/egress-policy.yaml", target: /etc/squid/project-policy.yaml, read_only: true, bind: {create_host_path: false}}
-      - {type: volume, source: trust, target: /trust, read_only: true}
     expose:
       - "3128"
     healthcheck:
@@ -387,27 +378,10 @@ services:
       - *ssh-keys
       - {type: volume, source: ssh-socket, target: /run/ssh-agent, read_only: true}
 
-  # docker compose --env-file .sandbox/env run --rm trust
-  trust:
-    <<: *hardened
-    profiles: ["tools"]
-    image: ghcr.io/bryanwieg/ai-coding-sandbox:proxy-latest
-    entrypoint: ["/usr/local/bin/sandbox-trust"]
-    user: "0:0"
-    network_mode: none
-    stdin_open: true
-    tty: true
-    environment:
-      HOST_PWD: "${PWD}"
-    volumes:
-      - {type: bind, source: "${PWD}/.sandbox/egress-policy.yaml", target: /etc/squid/project-policy.yaml, read_only: true, bind: {create_host_path: false}}
-      - {type: volume, source: trust, target: /trust}
-
 volumes:
   lifecycle:
   claude-state: {name: ai-coding-sandbox-claude-state, external: true}
   codex-state: {name: ai-coding-sandbox-codex-state, external: true}
-  trust: {name: ai-coding-sandbox-trust, external: true}
   docker-data:
   cache:
   docker-certs:

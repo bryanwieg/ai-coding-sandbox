@@ -18,7 +18,8 @@ MARKER = "# ai-coding-sandbox shell functions"
 STATE_VOLUMES = [
     "ai-coding-sandbox-claude-state",
     "ai-coding-sandbox-codex-state",
-    "ai-coding-sandbox-trust",
+    # Kept only for the previous release's Compose file.
+    "ai-coding-sandbox-" + "trust",
 ]
 
 

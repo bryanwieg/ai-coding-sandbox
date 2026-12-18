@@ -132,14 +132,13 @@ COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/s
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
 USER 65534:65534
 
-# Egress proxy, with its configuration built in. It allows the base policy and
-# adds a project's policy only once approved; the same image runs the trust
-# command.
+# Egress proxy, with its configuration built in. It allows the base policy plus
+# a valid project policy's additions.
 FROM ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029 AS session-proxy
 COPY --chmod=0644 squid/squid.conf /etc/squid/squid.conf.template
 COPY --chmod=0644 squid/base-policy.yaml /etc/squid/base-policy.yaml
 COPY --chmod=0755 image/sandbox-policy image/sandbox-proxy image/sandbox-proxy-config \
-    image/sandbox-trust /usr/local/bin/
+    /usr/local/bin/
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "egress-proxy", "--", "/usr/local/bin/sandbox-proxy"]
 USER 13:13

@@ -60,7 +60,7 @@ cleanup() {
     # The direct-egress network is outside the configuration used by down.
     docker network ls -q --filter "label=com.docker.compose.project=$project_name" |
         xargs -r docker network rm >/dev/null 2>&1 || true
-    for volume in claude-state codex-state trust; do
+    for volume in claude-state codex-state; do
         docker volume rm "$project_name-$volume" >/dev/null 2>&1 || true
     done
     # Containers in the session daemon may leave files owned by subordinate IDs.
@@ -77,9 +77,8 @@ cat > "$audit_dir/volumes.yaml" <<EOF
 volumes:
   claude-state: {name: $project_name-claude-state, external: true}
   codex-state: {name: $project_name-codex-state, external: true}
-  trust: {name: $project_name-trust, external: true}
 EOF
-for volume in claude-state codex-state trust; do
+for volume in claude-state codex-state; do
     docker volume create "$project_name-$volume" >/dev/null
 done
 printf 'reference only\n' > "$reference/README"

@@ -48,7 +48,7 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     [$s | to_entries[] | .key as $name | .value.volumes[]? |
         select(.source == "lifecycle") | {service: $name, mount: .}] as $socket_mounts |
     (($s | keys) == ["claude", "codex", "docker", "egress-proxy", "lifecycle", "publish",
-        "ssh-agent", "ssh-unlock", "state-init", "trust"]) and
+        "ssh-agent", "ssh-unlock", "state-init"]) and
     all($s | to_entries[]; .key as $name | .value |
         (.read_only == true) and
         (.cap_drop == ["ALL"]) and
@@ -60,16 +60,12 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         ([ (.volumes // [])[] | select(((.source // "") + " " + .target) | test("docker\\.sock")) ] | length == 0) and
         (if $name == "docker" then true
          else (.security_opt | index("no-new-privileges:true") != null) end) and
-        (if (.user | root) then ($name | test("^state-init$|^trust$")) else true end) and
-        (if ($name | test("^state-init$|^trust$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
+        (if (.user | root) then ($name | test("^state-init$")) else true end) and
+        (if ($name | test("^state-init$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
         (if $name == "publish" then true else ((.ports // []) | length == 0) end) and
         (if ([ (.volumes // [])[] | select(.target == "/keys") ] | length > 0)
          then ($name | test("^ssh-")) and all(.volumes[] | select(.target == "/keys"); .read_only == true)
          else true end) and
-        # Only the trust command writes the approval store; the proxy and the
-        # agents read it.
-        (if $name == "trust" then true
-         else all((.volumes // [])[] | select(.source == "trust"); .read_only == true) end) and
         # keys-only-ssh: the key folder, at any path, reaches only the ssh services.
         (if ($name | test("^ssh-")) then true
          else ([ (.volumes // [])[] | select(.source == $keys) ] | length == 0) end)) and
@@ -114,7 +110,7 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     (.networks["session-daemon-proxied"].internal == true) and
     ((.networks["session-publish"].internal // false) == false) and
     (.networks["session-publish"].driver_opts["com.docker.network.bridge.enable_ip_masquerade"] == "false") and
-    all(.volumes | to_entries[] | select(.key | test("state$|^trust$")); .value.external == true) and
+    all(.volumes | to_entries[] | select(.key | test("state$")); .value.external == true) and
     # Compose names the cache volume per project; it is never shared.
     ((.volumes.cache.external // false) == false) and
     (.volumes.cache.name == "sandbox-check_cache") and

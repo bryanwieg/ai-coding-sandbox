@@ -32,10 +32,6 @@ services:
     <<: *dev
     image: ai-coding-sandbox-dev:proxy
     build: {context: ., target: session-proxy}
-  trust:
-    <<: *dev
-    image: ai-coding-sandbox-dev:proxy
-    build: {context: ., target: session-proxy}
   docker:
     <<: *dev
     image: ai-coding-sandbox-dev:docker-daemon
