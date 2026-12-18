@@ -1,12 +1,14 @@
 #!/bin/sh
 # Renders the session proxy's Squid configuration. It allows the base policy
-# built into the image and adds the project's policy. An invalid project policy
-# is left out as a whole, so the proxy still runs with the base policy.
+# built into the image and adds the project's policy: the launcher's copy in
+# the state folder when it is a regular file, else the project file. An invalid
+# project policy is left out as a whole, so the proxy still runs with the base
+# policy.
 #
-# The proxy entrypoint runs it before starting Squid. With --reload, run in
-# the running proxy (docker compose exec egress-proxy sandbox-proxy-config
-# --reload), it also has Squid reread the configuration in place, keeping its
-# open connections. A configuration that fails to parse replaces nothing.
+# The proxy entrypoint runs it before starting Squid, and again with --reload
+# when its poller sees the copy change; --reload also has Squid reread the
+# configuration in place, keeping its open connections. A configuration that
+# fails to parse replaces nothing.
 set -eu
 
 reload=false
@@ -18,20 +20,30 @@ esac
 
 template=/etc/squid/squid.conf.template
 base=/etc/squid/base-policy.yaml
+state=/etc/squid/state/egress-policy.yaml
 project=/etc/squid/project-policy.yaml
 rendered_config=/tmp/squid.conf
 
 stage=$(mktemp -d /tmp/proxy-config.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 merged=$stage/egress-policy
+# The policy is copied once so the content checked is the content applied.
+policy=$stage/project-policy.yaml
 
 sandbox-policy check base "$base"
 sandbox-policy additions "$base" > "$merged"
 
-if [ -f "$project" ] && ! sandbox-policy check project "$project"; then
-    echo 'sandbox-proxy: the project egress policy is invalid; using the base policy only.' >&2
+# A copy removed after the test counts as absent; the poller sees the removal.
+if [ -f "$state" ] && [ ! -L "$state" ]; then
+    cp "$state" "$policy" 2>/dev/null || :
 elif [ -f "$project" ]; then
-    sandbox-policy additions "$project" >> "$merged"
+    cp "$project" "$policy"
+fi
+
+if [ -f "$policy" ] && ! sandbox-policy check project "$policy"; then
+    echo 'sandbox-proxy: the project egress policy is invalid; using the base policy only.' >&2
+elif [ -f "$policy" ]; then
+    sandbox-policy additions "$policy" >> "$merged"
     echo 'sandbox-proxy: applying the project egress policy.' >&2
 fi
 
