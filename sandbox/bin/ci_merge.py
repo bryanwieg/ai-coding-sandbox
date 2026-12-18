@@ -10,6 +10,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 CI_PLAN = pathlib.Path(__file__).resolve().with_name("ci-plan")
@@ -20,6 +21,9 @@ DEPENDABOT = frozenset(("dependabot", "dependabot[bot]", "app/dependabot"))
 MERGE_FIELDS = "number,isDraft,headRefOid,headRefName,author,labels"
 MERGE_ATTEMPTS = 5
 MERGED, SKIPPED, FAILED = "merged", "skipped", "failed"
+BOT_FIELDS = "number,headRefName,headRefOid,isCrossRepository"
+DISPATCH_POLLS = 30
+POLL_SECONDS = 10
 
 
 def say(message):
@@ -40,15 +44,19 @@ def run(argv, **streams):
         return subprocess.CompletedProcess(argv, 127, "", "")
 
 
-def open_pulls(fields):
-    """Returns gh's list of open pull requests with fields, or None on failure."""
-    command = ("gh", "pr", "list", "--state", "open", "--limit", "200", "--json", fields)
+def json_list(command):
+    """Returns the list gh prints as JSON for command, or None on failure."""
     result = run(command, stdout=subprocess.PIPE)
     try:
-        pulls = json.loads(result.stdout) if result.returncode == 0 else None
+        items = json.loads(result.stdout) if result.returncode == 0 else None
     except ValueError:
         return None
-    return pulls if isinstance(pulls, list) else None
+    return items if isinstance(items, list) else None
+
+
+def open_pulls(fields):
+    """Returns gh's list of open pull requests with fields, or None on failure."""
+    return json_list(("gh", "pr", "list", "--state", "open", "--limit", "200", "--json", fields))
 
 
 def valid_pull(pull):
@@ -172,5 +180,111 @@ def merge_sweep(args):
     return int(FAILED in outcomes)
 
 
+def rebase_tree(tree, branch):
+    """Rebases the worktree's head on main; returns the rebased head or None."""
+    if run(("git", "-C", tree, "rebase", "-q", "origin/main")).returncode != 0:
+        run(("git", "-C", tree, "rebase", "--abort"))
+        report(f"{branch}: the rebase on main conflicts; it needs a person")
+        return None
+    result = run(("git", "-C", tree, "rev-parse", "HEAD"), stdout=subprocess.PIPE)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def rebase_branch(branch, old):
+    """Rebases old on main in a temporary worktree, leaving the main checkout
+    alone, and pushes it with a lease that refuses the push if the branch moved
+    after it was read. Returns the rebased head, or None on a failure."""
+    with tempfile.TemporaryDirectory() as parent:
+        tree = f"{parent}/rebase"
+        if run(("git", "worktree", "add", "-q", "--detach", tree, old)).returncode != 0:
+            return None
+        try:
+            rebased = rebase_tree(tree, branch)
+        finally:
+            run(("git", "worktree", "remove", "--force", tree))
+    if rebased is None:
+        return None
+    lease = f"--force-with-lease=refs/heads/{branch}:{old}"
+    push = run(("git", "push", "-q", lease, "origin", f"{rebased}:refs/heads/{branch}"))
+    return rebased if push.returncode == 0 else None
+
+
+def dispatched_runs(branch):
+    """Returns the Sandbox image runs dispatched on the branch, or None on failure."""
+    return json_list(("gh", "run", "list", "--workflow", "sandbox-image.yml", "--branch", branch,
+                      "--event", "workflow_dispatch", "--json", "databaseId,headSha"))
+
+
+def check_branch(branch, head):
+    """Pushes made with GITHUB_TOKEN start no workflows, so dispatches the checks
+    and waits for the run on this head, newer than any earlier dispatched run."""
+    earlier = dispatched_runs(branch)
+    if earlier is None:
+        report(f"{branch}: cannot list the dispatched Sandbox image runs")
+        return False
+    before = max((item["databaseId"] for item in earlier), default=0)
+    if run(("gh", "workflow", "run", "sandbox-image.yml", "--ref", branch)).returncode != 0:
+        return False
+    for _ in range(DISPATCH_POLLS):
+        time.sleep(POLL_SECONDS)
+        runs = dispatched_runs(branch) or []
+        ids = [item["databaseId"] for item in runs
+               if item["headSha"] == head and item["databaseId"] > before]
+        if ids:
+            watch = ("gh", "run", "watch", str(ids[0]), "--exit-status", "--interval", "60")
+            return run(watch, stdout=subprocess.DEVNULL).returncode == 0
+    report(f"{branch}: the dispatched Sandbox image run did not appear")
+    return False
+
+
+def rebased_head(number, head, branch):
+    """Returns the head to check, rebased when main's rule asks for it, or None
+    on a failure."""
+    if not fetch(number):
+        report(f"PR #{number}: cannot fetch {head}")
+        return None
+    status, output = rebase_rule(head)
+    if status == 0:
+        return head
+    if status != REBASE_NEEDED:
+        report(f"PR #{number}: cannot check {head}: {output}")
+        return None
+    say(f"PR #{number}: {output}")
+    rebased = rebase_branch(branch, head)
+    if rebased:
+        say(f"PR #{number}: rebased on main to {rebased}")
+    return rebased
+
+
+def upkeep_pull(pull):
+    """Makes sure Sandbox image passed on the pull request's head, after a rebase
+    when main's rule asks for it; returns whether it did."""
+    if not valid_pull(pull):
+        report(f"ci-plan: pull request {pull.get('number')!r} has an invalid number or head")
+        return False
+    number, branch = pull["number"], pull["headRefName"]
+    say(f"PR #{number} ({branch}) at {pull['headRefOid']}")
+    head = rebased_head(number, pull["headRefOid"], branch)
+    if head is None:
+        return False
+    conclusion = latest_conclusion(head)
+    if conclusion is None:
+        report(f"PR #{number}: cannot read the runs on {head}")
+        return False
+    if conclusion == "success":
+        say(f"PR #{number}: checks on {head} passed")
+        return True
+    if check_branch(branch, head):
+        return True
+    report(f"PR #{number}: Sandbox image on {head} did not pass; it needs a person")
+    return False
+
+
 def bot_branches(args):
-    return 0
+    pulls = open_pulls(BOT_FIELDS)
+    if pulls is None:
+        report("ci-plan: cannot list the open pull requests")
+        return 1
+    ours = [pull for pull in pulls if not pull.get("isCrossRepository")
+            and (pull.get("headRefName") or "").startswith(args.prefix)]
+    return int(not all([upkeep_pull(pull) for pull in ours]))
