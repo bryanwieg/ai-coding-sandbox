@@ -202,13 +202,6 @@ COPY --from=powershell-upstream /usr/share/dotnet/shared/Microsoft.NETCore.App /
 COPY --from=powershell-upstream /usr/share/dotnet/LICENSE.txt /usr/share/dotnet/ThirdPartyNotices.txt /usr/share/dotnet/
 COPY --from=node-tools /opt/node-tools /opt/node-tools
 
-COPY --chmod=0755 image/sandbox-pwsh /usr/local/libexec/sandbox/pwsh
-RUN ln -s /usr/local/libexec/sandbox/pwsh /usr/local/bin/pwsh
-ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
-    POWERSHELL_UPDATECHECK=Off
-
-COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
-
 # Go in its own layer as well. The home is read-only and /tmp is noexec, so
 # GOPATH, GOCACHE and GOTMPDIR (where go test and go run execute builds) live
 # in the project's cache volume at /cache. The wrapper creates GOTMPDIR. GOTOOLCHAIN=local keeps go from
@@ -223,6 +216,13 @@ ENV GOPATH=/cache/go \
     GOTMPDIR=/cache/go/tmp \
     GOTOOLCHAIN=local \
     GOPLSCACHE=/cache/gopls
+
+COPY --chmod=0755 image/sandbox-pwsh /usr/local/libexec/sandbox/pwsh
+RUN ln -s /usr/local/libexec/sandbox/pwsh /usr/local/bin/pwsh
+ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
+    POWERSHELL_UPDATECHECK=Off
+
+COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
 
 # Start contract: the entrypoint supplies the runtime identity for every
 # command; the default command runs /usr/local/libexec/sandbox/init.d/*, then
