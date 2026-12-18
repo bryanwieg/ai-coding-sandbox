@@ -70,17 +70,10 @@ policy=$project/.sandbox/egress-policy.yaml
 if [ -f "$policy" ]; then
     if ! sandbox-policy check project "$policy" 2>/dev/null; then
         warn 'the project egress policy is invalid, so only the base policy applies.' \
-            "Check it with: $compose run --rm trust"
-    else
-        hash=$(sandbox-policy hash "$policy")
-        id=$(sandbox-policy trust-id "$host_pwd")
-        if [ -n "$hash" ] && [ "$(cat "/run/sandbox-trust/$id.sha256" 2>/dev/null || :)" != "$hash" ]; then
-            warn 'the project egress policy is not approved, so only the base policy applies.' \
-                "Review and approve it with: $compose run --rm trust"
-        elif sandbox-policy additions "$policy" | grep -qx 'unrestricted all-destinations'; then
-            warn 'the project egress policy is unrestricted: the proxy allows every destination.' \
-                'Remove "unrestricted_out: true" from .sandbox/egress-policy.yaml to restore the allowlist.'
-        fi
+            'Find the errors with: sandbox-policy check project .sandbox/egress-policy.yaml'
+    elif sandbox-policy additions "$policy" | grep -qx 'unrestricted all-destinations'; then
+        warn 'the project egress policy is unrestricted: the proxy allows every destination.' \
+            'Remove "unrestricted_out: true" from .sandbox/egress-policy.yaml to restore the allowlist.'
     fi
 fi
 
