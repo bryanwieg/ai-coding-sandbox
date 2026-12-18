@@ -95,8 +95,7 @@ The user's configuration for this project. It is mounted read-only into the
 session at `.sandbox` in the project (and into the proxy and daemon), so nothing
 in a session can change it. The user creates it once with
 `sandbox-init-config` and edits it on the host. Changes to it take effect at
-the next session start; a change to the egress policy needs all the project's
-sessions ended first, because the proxy reads it when it starts.
+the next session start; the egress policy applies as described below.
 
 ### `env`
 
@@ -151,10 +150,14 @@ Destinations this project adds to the base policy. Sections, each a list of
   ports published in `env`.
 
 An entry allows only its own name and port; a leading dot (`.example.com`)
-also allows subdomains. A valid policy applies when the proxy starts, so a
-change takes effect after all the project's sessions have ended and a new one
-starts. An invalid policy leaves the base policy alone in force, and the
-session start warns about it. To find its errors from here:
+also allows subdomains. Each `sandbox` launch on the host prints the entries
+added and removed since the last launch and copies the file to
+`.sandbox/state/egress-policy.yaml`. The proxy applies that copy, or
+`.sandbox/egress-policy.yaml` when there is none, as with plain Compose without
+the launcher. A running proxy picks up a new copy within seconds, so an edit
+applies at the project's next launch without a restart. An invalid policy
+leaves the base policy alone in force, and the session start warns about it.
+To find its errors from here:
 
 ```sh
 sandbox-policy check project .sandbox/egress-policy.yaml
@@ -170,9 +173,9 @@ listed as `[name]:port` in `known_hosts`.
 
 ### `.gitignore` and sharing
 
-`.gitignore` keeps `env` and `agent.env` out of Git. The rest of `.sandbox/`
-(the policy and SSH settings) can be committed to share them with the
-project.
+`.gitignore` keeps `env` and `agent.env` out of Git, and `state/` holds its
+own `.gitignore` that ignores the whole folder. The rest of `.sandbox/` (the
+policy and SSH settings) can be committed to share them with the project.
 
 ## Tools
 

@@ -125,6 +125,7 @@ HELP
         claude|codex)
             local sandbox_services sandbox_ssh=0 sandbox_group_needs_unlock
             _sandbox_check_state || return
+            _sandbox_copy_policy
             _sandbox_prepare_images "$1" || return
             _sandbox_wait_for_group || return
             sandbox_services=$(docker compose --env-file .sandbox/env config --services) || return
@@ -192,6 +193,55 @@ _sandbox_check_state() {
         echo "  Run: git rm -r --cached $state, then commit." >&2
         return 1
     fi
+}
+# Report the policy entries added and removed since the last launch, then
+# replace the copy the proxy applies. The policy can arrive with a pull, so it
+# is read only as a regular file and its control characters are shown as ?.
+_sandbox_copy_policy() {
+    local policy=.sandbox/egress-policy.yaml state=.sandbox/state
+    local sandbox_old=/dev/null sandbox_changes sandbox_tmp=
+    [ -e "$policy" ] || [ -L "$policy" ] || return 0
+    if [ -L "$policy" ] || [ ! -f "$policy" ]; then
+        echo "sandbox: $policy is not a regular file; the proxy keeps the last copied policy." >&2
+        return 0
+    fi
+    [ ! -r "$state/egress-policy.yaml" ] || sandbox_old=$state/egress-policy.yaml
+    sandbox_changes=$(_sandbox_policy_changes "$sandbox_old" "$policy" | LC_ALL=C sort)
+    if [ -n "$sandbox_changes" ]; then
+        echo 'sandbox: egress policy changes since the last launch:' >&2
+        printf '%s\n' "$sandbox_changes" >&2
+    fi
+    if ! { [ -d "$state" ] || mkdir -m 0755 "$state"; } 2>/dev/null ||
+        ! { [ -e "$state/.gitignore" ] || [ -L "$state/.gitignore" ] || printf '*\n' > "$state/.gitignore"; } 2>/dev/null ||
+        ! sandbox_tmp=$(mktemp "$state/.egress-policy.yaml.XXXXXX" 2>/dev/null) ||
+        ! { cp "$policy" "$sandbox_tmp" && chmod 0644 "$sandbox_tmp" && mv -f "$sandbox_tmp" "$state/egress-policy.yaml"; } 2>/dev/null; then
+        [ -z "$sandbox_tmp" ] || rm -f "$sandbox_tmp"
+        echo "sandbox: could not copy $policy into $state/ for the proxy; make $state writable by you, or remove it." >&2
+    fi
+}
+# Print "  + ENTRY" for each entry of NEW not in OLD and "  - ENTRY" for the
+# reverse, an entry being "SECTION ITEM" for an indented line under a
+# top-level section, else the top-level line itself.
+_sandbox_policy_changes() {
+    LC_ALL=C awk -v old="$1" '
+        FNR == 1 { section = "" }
+        {
+            line = $0
+            indented = line ~ /^[ \t]/
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
+            if (line == "" || line ~ /^#/) next
+            sub(/[ \t]+#.*$/, "", line)
+            gsub(/[[:cntrl:]]/, "?", line)
+            if (!indented && line ~ /:$/) { section = substr(line, 1, length(line) - 1); next }
+            if (indented) { sub(/^-[ \t]+/, "", line); line = section " " line }
+            if (FILENAME == old) before[line] = 1; else after[line] = 1
+        }
+        END {
+            for (line in after) if (!(line in before)) print "  + " line
+            for (line in before) if (!(line in after)) print "  - " line
+        }
+    ' "$1" "$2"
 }
 # Pull and build before anything starts the broker's startup window.
 _sandbox_prepare_images() {
