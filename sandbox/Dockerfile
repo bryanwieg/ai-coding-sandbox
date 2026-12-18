@@ -132,6 +132,29 @@ COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/s
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
 USER 65534:65534
 
+# One tools image for the project initializer, the published port forwarder and
+# the SSH agent sidecar and unlock command. It has no ENTRYPOINT, so that
+# sandbox-init can pass its command; the Compose file sets the lifecycle-wrapped
+# entrypoints of the sidecars. Only ssh-agent and its unlock command mount the
+# key folder; agents get just the socket. The socket directory is sticky and
+# world-writable so that the runtime UID, unknown at build time, can create
+# the socket in a fresh volume; the socket is 0600.
+# ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-tools
+# The stamp's date is the only reason to rerun the install; the weekly refresh changes it.
+COPY distro-refresh /tmp/distro-refresh
+RUN rm -f /tmp/distro-refresh \
+    && apk add --no-cache socat openssh-client \
+    && install -d -m 1777 /run/ssh-agent \
+    && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
+    && awk 'BEGIN { for (id = 500; id <= 65533; id++) printf "sandbox:x:%d:%d::/tmp:/sbin/nologin\n", id, id }' >> /tmp/passwd \
+    && mv /tmp/passwd /etc/passwd \
+    && chmod 0644 /etc/passwd
+COPY --chmod=0755 image/sandbox-init-config image/sandbox-forward image/sandbox-ssh-agent image/sandbox-ssh-unlock /usr/local/bin/
+COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
+USER 65534:65534
+CMD ["/usr/local/bin/sandbox-init-config"]
+
 # Egress proxy, with its configuration built in. It allows the base policy plus
 # a valid project policy's additions.
 FROM ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029 AS session-proxy

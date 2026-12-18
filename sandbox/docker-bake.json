@@ -173,6 +173,27 @@
       "cache-to": [
         "type=registry,ref=${IMAGE}:buildcache-lifecycle,mode=max"
       ]
+    },
+    "tools": {
+      "context": "sandbox",
+      "dockerfile": "Dockerfile",
+      "target": "session-tools",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "labels": {
+        "org.opencontainers.image.source": "${SOURCE}",
+        "org.opencontainers.image.revision": "${REVISION}"
+      },
+      "tags": [
+        "${IMAGE}:candidate-${HASH}-tools"
+      ],
+      "cache-from": [
+        "type=registry,ref=${IMAGE}:buildcache-tools"
+      ],
+      "cache-to": [
+        "type=registry,ref=${IMAGE}:buildcache-tools,mode=max"
+      ]
     }
   }
 }
