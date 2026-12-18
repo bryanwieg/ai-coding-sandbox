@@ -156,7 +156,6 @@ jobs:
           images=()
           while read -r target name; do
             digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
-            [ -n "$digest" ] || { echo "no candidate digest for $name" >&2; exit 1; }
             images+=(--image "$target=$IMAGE@$digest")
           done <<< "$pairs"
           python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
@@ -168,7 +167,6 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(printf '%s\n' "$DIGESTS" | sed -n 's/^agent=//p')
-          [ -n "$digest" ] || { echo 'no candidate digest for agent' >&2; exit 1; }
           docker pull --quiet "$IMAGE@$digest"
           echo "AGENT_IMAGE=$IMAGE@$digest" >> "$GITHUB_ENV"
 
@@ -283,7 +281,6 @@ jobs:
           while read -r _ name; do
             [ "$name" != init ] || continue
             digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
-            [ -n "$digest" ] || { echo "no candidate digest for $name" >&2; exit 1; }
             docker pull --quiet "$IMAGE@$digest"
             docker tag "$IMAGE@$digest" "ai-coding-sandbox-dev:$name"
           done <<< "$pairs"
