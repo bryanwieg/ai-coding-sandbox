@@ -11,7 +11,6 @@
 #                                     functions
 #   sandbox codex                     ... or Codex
 #   sandbox claude bash               ... or a shell in a Claude session
-#   sandbox-trust                     review and approve the egress policy
 #   sandbox-unlock                    unlock SSH keys for SSH sessions
 #   sandbox-stop                      stop this project's sessions and services
 #   sandbox-status                    show this project's session group status
@@ -47,16 +46,14 @@ Agent launches (claude, codex) first update the installed shell functions and
 load them into this shell.
 
 Commands:
-  sandbox                         Approve egress, unlock SSH if enabled, start Claude
-  sandbox codex                   Approve egress, unlock SSH if enabled, start Codex
+  sandbox                         Unlock SSH if enabled, start Claude
+  sandbox codex                   Unlock SSH if enabled, start Codex
   sandbox claude bash             Open a shell in a Claude session
   sandbox-init [--reference PATH] [--force]
                                   Create this project's .sandbox/ configuration
     --reference PATH              Optional host folder, read-only at /reference;
                                   omitted by default (project only)
     --force                       Replace .sandbox/env; keep other config files
-  sandbox-trust                   Review and approve the project's egress policy;
-                                  a running session picks it up at once
   sandbox-unlock                  Unlock SSH keys for this project's running session group, or for one started within two minutes
   sandbox-stop                    Stop this project's sessions and services
   sandbox-status                  Show this project's session group status
@@ -130,8 +127,6 @@ HELP
             _sandbox_prepare_images "$1" || return
             _sandbox_wait_for_group || return
             sandbox_services=$(docker compose --env-file .sandbox/env config --services) || return
-            docker compose --env-file .sandbox/env run --rm -T trust --yes || return
-            _sandbox_update_proxy || return
             if printf '%s\n' "$sandbox_services" | grep -Fxq ssh-agent; then
                 sandbox_ssh=1
                 docker compose --env-file .sandbox/env run --rm ssh-unlock --if-needed || return
@@ -362,36 +357,6 @@ sandbox-init() {
         --user "$(id -u):$(id -g)" -v "$PWD:/project" -e HOST_PWD="$PWD" \
         "${SANDBOX_INIT_IMAGE:-ghcr.io/bryanwieg/ai-coding-sandbox:init-latest}" \
         sandbox-init-config "$@"
-}
-
-# Approves the policy and applies it to this project's running proxy, so a
-# session in progress gets the change without restarting.
-sandbox-trust() {
-    if [ ! -f .sandbox/env ]; then
-        echo 'sandbox-trust: no .sandbox/env here; start from the project root, or run sandbox-init first.' >&2
-        return 1
-    fi
-    docker compose --env-file .sandbox/env run --rm trust || return
-    _sandbox_update_proxy
-}
-
-# A running proxy keeps the policy it loaded; when that differs from the
-# approved one, reload it in place, keeping its connections. A proxy that
-# cannot reload or does not report its policy (an older image) is restarted.
-_sandbox_update_proxy() {
-    local sandbox_applied sandbox_wanted
-    sandbox_applied=$(docker compose --env-file .sandbox/env exec -T egress-proxy \
-        sh -c 'cat /tmp/applied-policy 2>/dev/null || echo unknown' 2>/dev/null) || return 0
-    # --pull never: the trust run just before obtained the image. Captured
-    # output has no terminal, and a dev overlay's rebuild here would fail
-    # trying to draw build progress ("failed to get console").
-    sandbox_wanted=$(docker compose --env-file .sandbox/env run --pull never --rm -T \
-        --entrypoint sandbox-policy trust hash /etc/squid/project-policy.yaml) || return
-    [ "$sandbox_applied" != "$sandbox_wanted" ] || return 0
-    echo 'sandbox: reloading the running egress proxy with the approved policy.' >&2
-    docker compose --env-file .sandbox/env exec -T egress-proxy sandbox-proxy-config --reload && return 0
-    echo 'sandbox: the egress proxy could not reload; restarting it. Other sessions of this project briefly lose their connections.' >&2
-    docker compose --env-file .sandbox/env restart egress-proxy
 }
 
 sandbox-unlock() {

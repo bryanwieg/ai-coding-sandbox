@@ -1,8 +1,6 @@
 """The sandbox shell functions and their installer: the installer adds one
 source line once; the functions refuse a folder without .sandbox/env and pass
-the right docker commands, in bash and, when installed, zsh; a running proxy,
-at launch or after sandbox-trust, is reloaded only when its policy differs
-from the approved one, and restarted when it cannot reload; launches wait for
+the right docker commands, in bash and, when installed, zsh; launches wait for
 stopping groups and clean up orphaned sessions; an agent session ends by
 removing only the released images nothing uses; at a Git repository's root
 without .sandbox/env, sandbox initializes and stages it before launching, but
@@ -26,19 +24,16 @@ CHECKOUT = SANDBOX / "shell" / "sandbox.sh"
 STUBS = SANDBOX / "tests" / "stubs"
 
 COMPOSE = "compose --env-file .sandbox/env"
-TRUST = f"{COMPOSE} run --rm -T trust --yes "
 UNLOCK = f"{COMPOSE} run --rm ssh-unlock --if-needed "
 LAUNCH = f"{COMPOSE} run --rm "
 AGENT = "--pull never --label ai-coding-sandbox.client=ID "
-RELOAD = f"{COMPOSE} exec -T egress-proxy sandbox-proxy-config --reload "
-RESTART = f"{COMPOSE} restart egress-proxy "
 STATUS = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle status"
 STOP = f"{COMPOSE} exec -T lifecycle sandbox-lifecycle stop"
 POLL = (
     f"{COMPOSE} ps -q --status running lifecycle egress-proxy docker publish ssh-agent"
 )
 ALL = f"{COMPOSE} --profile *"
-PLAIN = f"{TRUST}{LAUNCH}{AGENT}claude "
+PLAIN = f"{LAUNCH}{AGENT}claude "
 WAITING = (
     "sandbox: waiting for this project's previous session group to stop, "
     "so this launch starts with the current settings."
@@ -168,7 +163,7 @@ def test_home_is_never_initialized(fn):
 
 
 def test_launch_prepares_images_quietly_and_checks_the_group(fn):
-    """A launch checks the group on both sides of trust/unlock, and cleans up by
+    """A launch checks the group on both sides of the unlock, and cleans up by
     the same label before pruning."""
     result = fn.run("SANDBOX_TEST_SSH=1 SANDBOX_TEST_STATE=active sandbox claude")
     assert result.stderr == ""
@@ -186,8 +181,6 @@ def test_launch_prepares_images_quietly_and_checks_the_group(fn):
         f"{COMPOSE} build --quiet --with-dependencies claude",
         STATUS,
         f"{COMPOSE} config --services",
-        TRUST.strip(),
-        f"{COMPOSE} exec -T egress-proxy sh -c cat /tmp/applied-policy 2>/dev/null || echo unknown",
         UNLOCK.strip(),
         STATUS,
         f"{LAUNCH}--pull never --label ai-coding-sandbox.client={client} claude",
@@ -372,25 +365,12 @@ def test_sandbox_status(fn):
     [
         pytest.param("sandbox", PLAIN, id="default agent"),
         pytest.param(
-            "sandbox claude bash", f"{TRUST}{LAUNCH}{AGENT}claude bash ", id="arguments"
+            "sandbox claude bash", f"{LAUNCH}{AGENT}claude bash ", id="arguments"
         ),
         pytest.param(
             "unset HERDR_AGENT; SANDBOX_TEST_HERDR=1 sandbox",
-            f"{TRUST}HERDR_AGENT=claude {LAUNCH}{AGENT}claude ",
+            f"HERDR_AGENT=claude {LAUNCH}{AGENT}claude ",
             id="herdr agent",
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED=abc SANDBOX_TEST_WANTED=abc sandbox",
-            PLAIN,
-            id="policy applied",
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED= SANDBOX_TEST_WANTED= sandbox", PLAIN, id="no policy"
-        ),
-        pytest.param(
-            "SANDBOX_TEST_APPLIED=unknown SANDBOX_TEST_WANTED= sandbox",
-            f"{TRUST}{RELOAD}{LAUNCH}{AGENT}claude ",
-            id="unknown applied policy reloads",
         ),
     ],
 )
@@ -398,54 +378,10 @@ def test_launch_commands(fn, script, expected):
     assert flat(fn.run(script).stdout) == expected
 
 
-def test_changed_policy_reloads_the_proxy(fn):
-    result = fn.run("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox codex")
-    assert flat(result.stdout) == f"{TRUST}{RELOAD}{LAUNCH}{AGENT}codex "
-    assert "reloading the running egress proxy" in result.stderr
-
-
-def test_failed_reload_restarts_the_proxy(fn):
-    result = fn.run(
-        "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=reload sandbox"
-    )
-    assert flat(result.stdout) == f"{TRUST}{RELOAD}{RESTART}{LAUNCH}{AGENT}claude "
-    assert "could not reload; restarting" in result.stderr
-
-
-@pytest.mark.parametrize(
-    ("variables", "status"),
-    [
-        ("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=hash", 44),
-        (
-            "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=restart",
-            45,
-        ),
-        ("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=config", 41),
-        ("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=trust", 42),
-    ],
-    ids=["hash", "restart", "config", "trust"],
-)
-def test_failed_step_launches_nothing(fn, variables, status):
-    result = fn.run(f"{variables} sandbox codex")
-    assert result.returncode == status
+def test_failed_step_launches_nothing(fn):
+    result = fn.run("SANDBOX_TEST_SSH=1 SANDBOX_TEST_FAIL=config sandbox codex")
+    assert result.returncode == 41
     assert "codex" not in result.stdout.splitlines()
-
-
-def test_sandbox_trust(fn):
-    assert flat(fn.run("sandbox-trust").stdout) == f"{LAUNCH}trust "
-
-
-def test_sandbox_trust_reloads_a_changed_policy(fn):
-    result = fn.run("SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new sandbox-trust")
-    assert flat(result.stdout) == f"{LAUNCH}trust {RELOAD}"
-
-
-def test_failed_trust_does_not_reload(fn):
-    result = fn.run(
-        "SANDBOX_TEST_APPLIED=old SANDBOX_TEST_WANTED=new SANDBOX_TEST_FAIL=trust sandbox-trust"
-    )
-    assert result.returncode != 0
-    assert "--reload" not in (result.stdout + result.stderr).splitlines()
 
 
 # Pruning released images.
@@ -625,7 +561,7 @@ def test_rerun_keeps_the_launch_arguments(installed):
     installed.install(f"file://{installed.changed}")
     assert (
         flat(installed.run("sandbox claude bash").stdout)
-        == f"{TRUST}{LAUNCH}{AGENT}claude bash "
+        == f"{LAUNCH}{AGENT}claude bash "
     )
     assert installed.holds(installed.changed)
 
