@@ -1148,6 +1148,10 @@ version that also carries a release tag such as `agent-2026.12.01`, a
 `buildcache-` version or an untagged one is never deleted, and a released
 image keeps its `candidate-<hash>-<name>` tag.
 
+Publishing uses the workflow's `GITHUB_TOKEN`; no registry secret is needed.
+GHCR creates new packages as private: make the image and Compose packages
+public once, so sessions pull without a login.
+
 ### Branch protection
 
 The repository owner sets branch protection on GitHub; this documentation only
@@ -1160,9 +1164,6 @@ only through pull requests. For `main`:
   not satisfy.
 - Do not require branches to be up to date: the rebase rule covers the image
   inputs, and other changes need no rebase.
-Publishing uses the workflow's `GITHUB_TOKEN`; no registry secret is needed.
-GHCR creates new packages as private: make the image and Compose packages
-public once, so sessions pull without a login.
 
 ## Develop the sandbox
 
