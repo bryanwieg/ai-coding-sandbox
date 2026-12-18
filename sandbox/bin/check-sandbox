@@ -99,6 +99,11 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         ([ $d.volumes[] | select(.type == "bind") | [.target, (.read_only == true)] ] ==
             [["/workspace/sandbox-check", false], ["/workspace/sandbox-check/.sandbox", true]])) and
     (($s["egress-proxy"] | nets) == ["session-internal", "session-uplink"]) and
+    ([ $s["egress-proxy"].volumes[] |
+        [.type, .source, .target, (.read_only == true), (.bind.create_host_path != false), (.volume.subpath // null)] ] ==
+        [["volume", "lifecycle", "/run/sandbox-lifecycle", true, true, "services"],
+         ["bind", ($reference + "/src/project/.sandbox/state"), "/etc/squid/state", true, true, null],
+         ["bind", ($reference + "/src/project/.sandbox/egress-policy.yaml"), "/etc/squid/project-policy.yaml", true, false, null]]) and
     (($s.publish | nets) == ["session-internal", "session-publish"]) and
     # The unset slots leave one loopback placeholder with a random host port.
     ([ $s.publish.ports[] | [.host_ip, .published, .target] ] ==

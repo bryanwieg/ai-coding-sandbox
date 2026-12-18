@@ -239,6 +239,7 @@ services:
       - /var/spool/squid:uid=13,gid=13,mode=0755
     volumes:
       - &lifecycle-services {type: volume, source: lifecycle, target: /run/sandbox-lifecycle, read_only: true, volume: {subpath: services}}
+      - {type: bind, source: "${PWD}/.sandbox/state", target: /etc/squid/state, read_only: true, bind: {create_host_path: true}}
       - {type: bind, source: "${PWD}/.sandbox/egress-policy.yaml", target: /etc/squid/project-policy.yaml, read_only: true, bind: {create_host_path: false}}
     expose:
       - "3128"
