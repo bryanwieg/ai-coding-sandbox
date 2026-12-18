@@ -27,20 +27,18 @@ Usage errors exit 2, as in release-tags.
 """
 
 import argparse
+import datetime
+import json
+import pathlib
+import re
 import subprocess
 import sys
 
 GROUPS = ("static", "host", "lifecycle", "image", "audit")
-TARGETS = (
-    ("session-init", "init"),
-    ("agent", "agent"),
-    ("session-daemon", "docker-daemon"),
-    ("session-proxy", "proxy"),
-    ("session-forwarder", "forwarder"),
-    ("session-ssh-agent", "ssh-agent"),
-    ("session-lifecycle", "lifecycle"),
-)
-MOCK_DIGEST = "sha256:" + "0" * 64
+BAKE_FILE = pathlib.Path(__file__).resolve().parent.parent / "docker-bake.json"
+HASH_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# The only digest form pin-session-images accepts.
+DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 # Entries directly under sandbox/ that are not image inputs.
 NOT_IMAGE_INPUTS = frozenset(
     ("bin", "shell", "tests", "README.md", "compose.dev.yaml", "compose.session.yaml")
@@ -120,15 +118,47 @@ def image_hash(args):
     return 0
 
 
+def bake_targets():
+    """Returns the (TARGET, NAME) pairs of the bake file's default group."""
+    try:
+        bake = json.loads(BAKE_FILE.read_text())
+        names = bake["group"]["default"]["targets"]
+        return [(bake["target"][name]["target"], name) for name in names]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise PlanError(f"cannot read sandbox/docker-bake.json: {error!r}") from None
+
+
 def targets(args):
-    for target, name in TARGETS:
-        print(f"{target} {name}")
+    pairs = bake_targets()
+    print("".join(f"{target} {name}\n" for target, name in pairs), end="")
     return 0
 
 
+def candidate_digest(reference):
+    """Returns the digest of a pushed tag, or None when it cannot be resolved."""
+    command = ("docker", "buildx", "imagetools", "inspect", reference)
+    try:
+        result = subprocess.run(
+            (*command, "--format", "{{.Manifest.Digest}}"),
+            capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return None
+    digest = result.stdout.strip()
+    valid = result.returncode == 0 and DIGEST_PATTERN.fullmatch(digest)
+    return digest if valid else None
+
+
 def candidates(args):
-    for _, name in TARGETS:
-        print(f"{name}={MOCK_DIGEST}")
+    names = [name for _, name in bake_targets()]
+    digests = {
+        name: candidate_digest(f"{args.image}:candidate-{args.hash}-{name}")
+        for name in names
+    }
+    missing = [name for name in names if digests[name] is None]
+    if missing:
+        raise PlanError(f"no candidate for hash {args.hash}: {' '.join(missing)}")
+    print("".join(f"{name}={digests[name]}\n" for name in names), end="")
     return 0
 
 
@@ -149,8 +179,69 @@ def needs_rebase(args):
     return 0
 
 
+def version_time(version):
+    """Returns a version's updated_at, or None when it is not a zoned ISO time."""
+    try:
+        updated = datetime.datetime.fromisoformat(version["updated_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return updated if updated.tzinfo else None
+
+
+def version_tags(version):
+    """Returns a version's tags, or None when they are not a list of strings."""
+    try:
+        tags = version["metadata"]["container"]["tags"]
+    except (KeyError, TypeError):
+        return None
+    valid = isinstance(tags, list) and all(isinstance(tag, str) for tag in tags)
+    return tags if valid else None
+
+
+def is_stale(version, cutoff, keep):
+    # Malformed versions are never selected: their ids get deleted.
+    if not isinstance(version, dict) or type(version.get("id")) is not int:
+        return False
+    tags, updated = version_tags(version), version_time(version)
+    if not tags or updated is None:
+        return False
+    only_candidates = all(tag.startswith("candidate-") for tag in tags)
+    kept = keep is not None and any(tag.startswith(f"candidate-{keep}-") for tag in tags)
+    return only_candidates and not kept and updated < cutoff
+
+
 def stale_candidates(args):
+    try:
+        versions = json.load(sys.stdin)
+    except ValueError as error:
+        raise PlanError(f"package versions are not JSON: {error}") from None
+    if not isinstance(versions, list):
+        raise PlanError("package versions are not a JSON array")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=args.days)
+    stale = [v["id"] for v in versions if is_stale(v, cutoff, args.keep)]
+    print("".join(f"{version_id}\n" for version_id in stale), end="")
     return 0
+
+
+def hash_argument(value):
+    if not HASH_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError("must be 40 or 64 lowercase hex characters")
+    return value
+
+
+def image_argument(value):
+    if not value or value.startswith("-") or any(c.isspace() for c in value):
+        raise argparse.ArgumentTypeError(
+            "must be non-empty, not begin with '-' and hold no whitespace"
+        )
+    return value
+
+
+def days_argument(value):
+    if not value.isdigit():
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return int(value)
 
 
 def parser():
@@ -162,16 +253,16 @@ def parser():
     command.set_defaults(run=image_hash)
     commands.add_parser("targets").set_defaults(run=targets)
     command = commands.add_parser("candidates")
-    command.add_argument("image")
-    command.add_argument("hash")
+    command.add_argument("image", type=image_argument)
+    command.add_argument("hash", type=hash_argument)
     command.set_defaults(run=candidates)
     command = commands.add_parser("needs-rebase")
     command.add_argument("head")
     command.add_argument("main", nargs="?", default="origin/main")
     command.set_defaults(run=needs_rebase)
     command = commands.add_parser("stale-candidates")
-    command.add_argument("--days", type=int, default=14)
-    command.add_argument("--keep")
+    command.add_argument("--days", type=days_argument, default=14)
+    command.add_argument("--keep", type=hash_argument)
     command.set_defaults(run=stale_candidates)
     return root
 
