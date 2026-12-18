@@ -1003,11 +1003,55 @@ Each agent's `init.d` scripts, `agent` and `auth` come from `claude/` or
 its own. `sandbox-init` uses a separate Alpine image containing only the
 initializer script and standard system tools.
 
-`release.yml` publishes every image to `ghcr.io/bryanwieg/ai-coding-sandbox` on
-a push to `main` that changes an image input (host-side scripts, tests and
-documentation do not), weekly to refresh apt and apk packages,
-and on manual runs. All seven images rebuild together, sharing BuildKit layers
-through the GitHub Actions cache.
+### Branch tests and candidate images
+
+Tests run once, on a push to any branch except `main`
+(`sandbox-image.yml`, `Sandbox image`). Opening a pull request starts no run,
+and a push to `main` starts no test run: the pull request's branch does the
+testing and `main` only releases. The workflow's plan job diffs the branch
+against its merge base with `main` and `bin/ci-plan groups` maps the changed
+paths to the test groups to run:
+
+| Group | Runs | Selected by changes to |
+| --- | --- | --- |
+| `static` | `check-sandbox` | `sandbox/`, `install.sh` |
+| `host` | `pytest -m 'not docker'` | the same, except `sandbox/README.md` |
+| `lifecycle` | `tests/test-lifecycle.sh` | `sandbox/lifecycle/`, that script |
+| `image` | the Docker tests, the agent image checks | image inputs, the Compose files, `sandbox/tests/` |
+| `audit` | `audit-sandbox --no-docker --no-build` | image inputs, the Compose files, `bin/audit-sandbox`, `sandbox/shell/` |
+
+Any change under `.github/workflows/` or to `bin/ci-plan` selects every group.
+A push that changes no path of any group, such as one to `README.md`, runs
+only the plan job, which passes. A run dispatched by hand
+(`gh workflow run sandbox-image.yml --ref <branch>`) selects every group.
+
+The image inputs are everything under `sandbox/` except `bin/`, `shell/`,
+`tests/`, `README.md`, `compose.dev.yaml` and `compose.session.yaml`. Their
+hash, `bin/ci-plan image-hash`, is the git tree hash of those paths, so a
+change to a test, a host-side script or documentation leaves it unchanged.
+One `images` job builds the seven released targets (`init`, `agent`,
+`docker-daemon`, `proxy`, `forwarder`, `ssh-agent`, `lifecycle`) with
+`docker buildx bake` from [`docker-bake.json`](docker-bake.json) and pushes
+each as `ghcr.io/bryanwieg/ai-coding-sandbox:candidate-<hash>-<name>`. Buildx
+reads and writes a GHCR registry cache, `buildcache-<name>` with `mode=max`,
+not the Actions cache, which other branches could not share. When every target
+already has a candidate for the hash (a tests-only change, a rebase that
+changed no input, a later push), the job builds nothing and only resolves the
+existing digests. The image tests and the audit then run on those digests and
+build no released target.
+
+The session daemon and forwarder tests and the audit's Docker part stay
+local-only; see [Develop the sandbox](#develop-the-sandbox).
+
+### Release
+
+`release.yml` publishes every image to `ghcr.io/bryanwieg/ai-coding-sandbox`
+and builds none. It runs on a push to `main` that changes a release input
+(host-side scripts, tests and documentation do not) and on manual runs, and
+takes each target's `candidate-<hash>-<name>` digest for `main`'s image input
+hash, the candidates the branch run built. Without every candidate it fails
+with `no candidate for hash <hash>: <names>`, naming the hash and the missing
+targets.
 
 Each release gets an ID from its UTC date, such as `2026.11.19`, with `_1`,
 `_2` and so on for later releases the same day. Images are versioned as
@@ -1053,30 +1097,69 @@ Dependabot's default 3-day cooldown, except Alpine and socat. Its weekly
 maintenance group covers Compose images, GitHub Actions
 and Python tools (`requirements.in`, with every dependency locked by hash in
 the `pip-compile` output `requirements.txt`). Dependency installs use independent build stages
-so an update can reuse the other installs. Scheduled builds bypass the cache
-for the apt and apk installation
-stages, so packages such as the GitHub CLI receive updates even when no
-pinned image version changes.
+so an update can reuse the other installs. The apt and apk installation
+stages read the stamp file [`distro-refresh`](distro-refresh), so a new date
+rebuilds those layers and the ones after them in their stages, and nothing
+else, which lets packages such as the GitHub CLI receive updates even when no
+pinned image version changes. `distro-refresh.yml` (`Distro refresh`) writes
+today's date to the stamp every Monday at 04:00 UTC on a
+`distro-refresh/<date>` branch and opens a pull request labeled
+`automerge-squash`; it does nothing while a `distro-refresh/*` branch exists.
+The pull request's branch run rebuilds the apt and apk layers and takes the
+other stages from the registry cache.
 
 Claude Code follows npm's `stable` tag instead of its newest release:
 `claude-stable.yml` checks the tag daily and, when it moved, opens a pull
-request pinning it, dispatches the Sandbox image workflow on it, and merges
-and releases it once that passes. A pull request whose checks failed stays
-open for a person.
+request pinning it. Pushes made with the workflow's token start no workflow,
+so it dispatches the Sandbox image workflow on that branch (as `Distro refresh`
+does on its own) and merges the pull request once that passes. A pull request
+whose checks failed stays open for a person.
 
-Dependabot's pull requests merge themselves once the Sandbox image workflow
-passes (`dependabot-automerge.yml`). Any other pull request merges the same
-way when it carries the `automerge` label (a merge commit, keeping its
-commits) or `automerge-squash` (one squashed commit), through
-`automerge.yml`: when the checks pass, or when the label is added after
-they passed, and only if no commit arrived since. Adding the label is the
-request to merge and release, for example
-`gh pr edit <number> --add-label automerge`. A pull request that changes
-nothing under the workflow's paths gets no checks and is never merged
-automatically.
+Dependabot's pull requests merge themselves once the latest Sandbox image run
+on their head commit passed (`dependabot-automerge.yml`). Any other pull
+request merges the same way when it carries the `automerge` label (a merge
+commit, keeping its commits) or `automerge-squash` (one squashed commit),
+through `automerge.yml`: when the run passes, or when the label is added after
+it passed, and only if the head commit is the one that passed. Adding the
+label is the request to merge and release, for example
+`gh pr edit <number> --add-label automerge`. Pull requests are not tested by
+their own event; the push run of the branch is what counts, whichever event
+started it. A pull request that changes nothing any test group covers runs
+only the plan job, which passes, so it merges too.
 
-Merges by the auto-merge workflows do not trigger push workflows, so they
-dispatch `release.yml` themselves.
+Every workflow that merges (`automerge.yml`, `dependabot-automerge.yml`,
+`claude-stable.yml` and `distro-refresh.yml`) merges only in a job of the one
+concurrency group `merge`, so merges run one at a time. That job checks out
+`main` only, fetches the pull request's commits as git objects without running
+them, and runs `bin/ci-plan needs-rebase` immediately before each merge. A
+pull request that changes image inputs while `main`'s image inputs moved since
+their merge base is refused, because no branch run built the resulting hash.
+Its owner rebases it: Dependabot's gets the comment `@dependabot rebase`, the
+two bot workflows rebase their own branches and dispatch a new run, and a
+person rebases by hand. Pull requests that change no image input need not be
+up to date. After a merge the workflow dispatches `release.yml`, because
+merges made with the workflow's token start no push workflows.
+
+`candidate-cleanup.yml` (`Candidate cleanup`) runs daily at 07:30 UTC and
+deletes package versions whose every tag starts with `candidate-` and that
+were last updated more than 14 days ago, except the candidates of `main`'s
+current image input hash. GHCR deletes a version with all of its tags, so a
+version that also carries a release tag such as `agent-2026.12.01`, a
+`buildcache-` version or an untagged one is never deleted, and a released
+image keeps its `candidate-<hash>-<name>` tag.
+
+### Branch protection
+
+The repository owner sets branch protection on GitHub; this documentation only
+records it, and nothing in the repository applies it. Changes reach `main`
+only through pull requests. For `main`:
+
+- Require a pull request and allow no direct pushes.
+- Allow both merge commits and squash merges, which the labels use.
+- Require no approvals, which a merge by the workflows' `GITHUB_TOKEN` could
+  not satisfy.
+- Do not require branches to be up to date: the rebase rule covers the image
+  inputs, and other changes need no rebase.
 Publishing uses the workflow's `GITHUB_TOKEN`; no registry secret is needed.
 GHCR creates new packages as private: make the image and Compose packages
 public once, so sessions pull without a login.
@@ -1141,8 +1224,29 @@ sandbox/bin/audit-sandbox --no-docker   # without the daemon and forwarder
 ```
 
 The unprivileged rootless daemon does not start on GitHub's Ubuntu runners,
-so CI runs `audit-sandbox --no-docker` and skips
+so CI runs `audit-sandbox --no-docker --no-build` (the audit of the candidate
+images, tagged with the development image names) and skips
 `tests/test_session_daemon.py` and `tests/test_session_forwarder.py`. Run
 those and the full audit locally after changing the daemon, the forwarder, the
-Docker client hook or the Compose file. Pull requests also build and
-smoke-test the agent image (`sandbox-image.yml`).
+Docker client hook or the Compose file.
+
+The Docker tests build the images from the checkout unless given a prebuilt one:
+`pytest --image [TARGET=]REF` uses REF for the Dockerfile `TARGET` (`agent`
+without one) and may repeat, as the branch workflow does with its candidate
+digests. `audit-sandbox --no-build` audits the images already tagged with the
+development names instead of building them.
+
+`bin/ci-plan` holds the logic the workflows run, so each part can be checked
+locally (it needs a git checkout with `origin/main`):
+
+```sh
+git diff --name-only origin/main... | sandbox/bin/ci-plan groups  # static=true ... audit=false
+sandbox/bin/ci-plan image-hash [REV]                # the image input hash of REV (HEAD)
+sandbox/bin/ci-plan targets                         # TARGET NAME of each released image
+sandbox/bin/ci-plan candidates IMAGE HASH           # NAME=sha256:... per candidate, needs a registry login
+sandbox/bin/ci-plan needs-rebase BRANCH [origin/main]  # exits 1, "rebase needed", if both changed image inputs
+sandbox/bin/ci-plan stale-candidates [--days N] [--keep HASH] < versions.json  # ids the cleanup deletes
+```
+
+`candidates` exits 1 and names the hash and the missing targets when a
+candidate is absent.

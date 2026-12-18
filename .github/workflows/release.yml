@@ -29,8 +29,8 @@ on:
       - "!sandbox/README.md"
       - "!sandbox/compose.dev.yaml"
       - ".github/workflows/release.yml"
-  # Also dispatched by dependabot-automerge.yml, whose merges do not trigger
-  # push workflows.
+  # Also dispatched by automerge.yml, claude-stable.yml, distro-refresh.yml and
+  # dependabot-automerge.yml, whose merges do not trigger push workflows.
   workflow_dispatch:
 
 # Queue rather than cancel, so the moving tags, the release IDs and the
