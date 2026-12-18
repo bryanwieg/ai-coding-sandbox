@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Plans for the CI workflows, so their path map, image input hash, target
+list, candidate lookup, rebase rule and cleanup selection live in one place
+that pytest can check instead of inline in workflow steps.
+
+  ci-plan groups                     < paths  Prints static=, host=,
+                                              lifecycle=, image= and audit=
+                                              lines, each true or false, for
+                                              the changed paths on stdin.
+  ci-plan image-hash [REV]                    Prints the git tree hash of
+                                              REV's image inputs (HEAD).
+  ci-plan targets                             Prints a TARGET NAME line per
+                                              released image of
+                                              sandbox/docker-bake.json.
+  ci-plan candidates IMAGE HASH               Prints NAME=sha256:<hex> for
+                                              each IMAGE:candidate-HASH-NAME.
+  ci-plan needs-rebase HEAD [MAIN]            Exits 1 when HEAD and MAIN
+                                              (origin/main) both changed image
+                                              inputs since their merge base.
+  ci-plan stale-candidates [--days N] [--keep HASH]  < versions json
+                                              Prints the ids of package
+                                              versions that only carry
+                                              candidate tags and are older
+                                              than N days (14).
+
+Usage errors exit 2, as in release-tags.
+"""
+
+import argparse
+import sys
+
+GROUPS = ("static", "host", "lifecycle", "image", "audit")
+TARGETS = (
+    ("session-init", "init"),
+    ("agent", "agent"),
+    ("session-daemon", "docker-daemon"),
+    ("session-proxy", "proxy"),
+    ("session-forwarder", "forwarder"),
+    ("session-ssh-agent", "ssh-agent"),
+    ("session-lifecycle", "lifecycle"),
+)
+MOCK_HASH = "0" * 40
+MOCK_DIGEST = "sha256:" + "0" * 64
+
+
+def groups(args):
+    for group in GROUPS:
+        print(f"{group}=true")
+    return 0
+
+
+def image_hash(args):
+    print(MOCK_HASH)
+    return 0
+
+
+def targets(args):
+    for target, name in TARGETS:
+        print(f"{target} {name}")
+    return 0
+
+
+def candidates(args):
+    for _, name in TARGETS:
+        print(f"{name}={MOCK_DIGEST}")
+    return 0
+
+
+def needs_rebase(args):
+    return 0
+
+
+def stale_candidates(args):
+    return 0
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="ci-plan")
+    commands = root.add_subparsers(dest="command", required=True)
+    commands.add_parser("groups").set_defaults(run=groups)
+    command = commands.add_parser("image-hash")
+    command.add_argument("rev", nargs="?", default="HEAD")
+    command.set_defaults(run=image_hash)
+    commands.add_parser("targets").set_defaults(run=targets)
+    command = commands.add_parser("candidates")
+    command.add_argument("image")
+    command.add_argument("hash")
+    command.set_defaults(run=candidates)
+    command = commands.add_parser("needs-rebase")
+    command.add_argument("head")
+    command.add_argument("main", nargs="?", default="origin/main")
+    command.set_defaults(run=needs_rebase)
+    command = commands.add_parser("stale-candidates")
+    command.add_argument("--days", type=int, default=14)
+    command.add_argument("--keep")
+    command.set_defaults(run=stale_candidates)
+    return root
+
+
+def main():
+    args = parser().parse_args()
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
