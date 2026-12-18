@@ -22,6 +22,12 @@ that pytest can check instead of inline in workflow steps.
                                               versions that only carry
                                               candidate tags and are older
                                               than N days (14).
+  ci-plan merge-sweep                         Merges the open pull requests
+                                              that passed, as the merge jobs
+                                              of the workflows do.
+  ci-plan bot-branches PREFIX                 Rebases and checks the open
+                                              pull requests of the branches
+                                              starting with PREFIX.
 
 Usage errors exit 2, as in release-tags.
 """
@@ -34,6 +40,10 @@ import re
 import subprocess
 import sys
 
+# check-sandbox parses every file of sandbox/bin, so no __pycache__ may appear.
+sys.dont_write_bytecode = True
+import ci_merge  # noqa: E402
+
 GROUPS = ("static", "host", "lifecycle", "image", "audit")
 BAKE_FILE = pathlib.Path(__file__).resolve().parent.parent / "docker-bake.json"
 HASH_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -43,6 +53,7 @@ DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 NOT_IMAGE_INPUTS = frozenset(
     ("bin", "shell", "tests", "README.md", "compose.dev.yaml", "compose.session.yaml")
 )
+CI_PLAN_FILES = ("sandbox/bin/ci-plan", "sandbox/bin/ci_merge.py")
 COMPOSE_FILES = ("sandbox/compose.session.yaml", "sandbox/compose.dev.yaml")
 
 
@@ -56,7 +67,7 @@ def is_image_input(path):
 
 
 def path_groups(path):
-    if path.startswith(".github/workflows/") or path == "sandbox/bin/ci-plan":
+    if path.startswith(".github/workflows/") or path in CI_PLAN_FILES:
         return set(GROUPS)
     in_sandbox = path.startswith("sandbox/")
     image = is_image_input(path) or path in COMPOSE_FILES
@@ -270,6 +281,10 @@ def parser():
     command.add_argument("--days", type=days_argument, default=14)
     command.add_argument("--keep", type=hash_argument)
     command.set_defaults(run=stale_candidates)
+    commands.add_parser("merge-sweep").set_defaults(run=ci_merge.merge_sweep)
+    command = commands.add_parser("bot-branches")
+    command.add_argument("prefix")
+    command.set_defaults(run=ci_merge.bot_branches)
     return root
 
 
