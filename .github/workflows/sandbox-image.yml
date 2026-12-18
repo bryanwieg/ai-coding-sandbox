@@ -1,94 +1,181 @@
 name: Sandbox image
 
-# Pull requests build, smoke-test, and audit the agent image with both
-# agents, and run the session image tests. Publishing is in release.yml instead.
-# claude-stable.yml dispatches it for its own pull requests, which start no
-# pull_request run; a dispatched run always checks the image.
+# Branch pushes run the test groups whose paths changed since the branch left
+# main; main itself only releases (release.yml). The images job builds every
+# released target once per image input hash into GHCR candidates, and every
+# image test and the audit run on those digests. claude-stable.yml dispatches
+# it for its own branches, which start no push run; a dispatched run selects
+# every group.
 on:
-  pull_request:
-    paths:
-      - "sandbox/**"
-      - "install.sh"
-      - ".github/workflows/**"
+  push:
+    branches-ignore: [main]
   workflow_dispatch:
 
 concurrency:
-  group: sandbox-image-${{ github.event.pull_request.number || github.ref }}
+  group: sandbox-image-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  # The session tests build their own images with the default builder, so
-  # this job has no Buildx setup. The session daemon and forwarder tests and
-  # the audit's Docker part cannot run here, because the unprivileged rootless
-  # daemon does not start on this runner; run them locally (see
-  # sandbox/README.md).
-  session:
+  plan:
     runs-on: ubuntu-24.04
+    outputs:
+      static: ${{ steps.groups.outputs.static }}
+      host: ${{ steps.groups.outputs.host }}
+      lifecycle: ${{ steps.groups.outputs.lifecycle }}
+      image: ${{ steps.groups.outputs.image }}
+      audit: ${{ steps.groups.outputs.audit }}
+      hash: ${{ steps.hash.outputs.hash }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Diffing against the merge base covers the whole branch, so a later
+      # docs-only push cannot pass over a failed image change.
+      - name: Select the test groups
+        id: groups
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            printf '%s=true\n' static host lifecycle image audit | tee -a "$GITHUB_OUTPUT"
+          else
+            base=$(git merge-base HEAD origin/main)
+            git diff --name-only "$base" HEAD -- | sandbox/bin/ci-plan groups | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compute the image input hash
+        id: hash
+        run: |
+          set -euo pipefail
+          hash=$(sandbox/bin/ci-plan image-hash)
+          echo "hash=$hash" | tee -a "$GITHUB_OUTPUT"
+
+  images:
+    needs: plan
+    if: needs.plan.outputs.image == 'true' || needs.plan.outputs.audit == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digests: ${{ steps.candidates.outputs.digests }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Session image tests
-        run: |
-          python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
-          python3 -m pytest sandbox/tests -m docker \
-              --ignore=sandbox/tests/test_session_daemon.py \
-              --ignore=sandbox/tests/test_session_forwarder.py
+      - uses: docker/setup-buildx-action@v4
 
-  check:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The bake file names every target, its tag and its registry cache.
+      - name: Find or bake the candidates
+        id: candidates
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          HASH: ${{ needs.plan.outputs.hash }}
+          SOURCE: https://github.com/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! digests=$(sandbox/bin/ci-plan candidates "$IMAGE" "$HASH"); then
+            docker buildx bake --file sandbox/docker-bake.json --push
+            digests=$(sandbox/bin/ci-plan candidates "$IMAGE" "$HASH")
+          fi
+          printf '%s\n' "$digests"
+          { echo 'digests<<EOF'; printf '%s\n' "$digests"; echo EOF; } >> "$GITHUB_OUTPUT"
+
+  static:
+    needs: plan
+    if: needs.plan.outputs.static == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Check sandbox configuration and host tools
+      - name: Check sandbox configuration
+        run: sandbox/bin/check-sandbox
+
+  host:
+    needs: plan
+    if: needs.plan.outputs.host == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Host tool tests
         run: |
-          sandbox/bin/check-sandbox
           [ -x /usr/sbin/sshd ] || sudo apt-get install -y -qq --no-install-recommends openssh-server
           python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
           python3 -m pytest sandbox/tests -m 'not docker'
-          sh sandbox/tests/test-lifecycle.sh
 
-      - name: Detect image changes
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  lifecycle:
+    needs: plan
+    if: needs.plan.outputs.lifecycle == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lifecycle broker tests
+        run: sh sandbox/tests/test-lifecycle.sh
+
+  # The session daemon and forwarder tests and the audit's Docker part cannot
+  # run here, because the unprivileged rootless daemon does not start on this
+  # runner; run them locally (see sandbox/README.md).
+  image:
+    needs: [plan, images]
+    if: needs.plan.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      DIGESTS: ${{ needs.images.outputs.digests }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Session image tests
         run: |
           set -euo pipefail
+          pairs=$(sandbox/bin/ci-plan targets)
+          images=()
+          while read -r target name; do
+            digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
+            [ -n "$digest" ] || { echo "no candidate digest for $name" >&2; exit 1; }
+            images+=(--image "$target=$IMAGE@$digest")
+          done <<< "$pairs"
+          python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
+          python3 -m pytest sandbox/tests -m docker "${images[@]}" \
+              --ignore=sandbox/tests/test_session_daemon.py \
+              --ignore=sandbox/tests/test_session_forwarder.py
 
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
-              git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- | grep -q '^sandbox/'; then
-            echo "image=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "image=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: docker/setup-buildx-action@v4
-        if: steps.changes.outputs.image == 'true'
-
-      - name: Build the agent image
-        if: steps.changes.outputs.image == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: ./sandbox
-          file: ./sandbox/Dockerfile
-          platforms: linux/amd64
-          load: true
-          target: agent
-          tags: agent-sandbox:ci
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=sandbox-image-agent
-          cache-to: type=gha,scope=sandbox-image-agent,mode=max,ignore-error=true
+      - name: Pull the agent candidate
+        run: |
+          set -euo pipefail
+          digest=$(printf '%s\n' "$DIGESTS" | sed -n 's/^agent=//p')
+          [ -n "$digest" ] || { echo 'no candidate digest for agent' >&2; exit 1; }
+          docker pull --quiet "$IMAGE@$digest"
+          echo "AGENT_IMAGE=$IMAGE@$digest" >> "$GITHUB_ENV"
 
       - name: Verify shared image dependencies
-        if: steps.changes.outputs.image == 'true'
         run: |
           docker run --rm --network none --read-only --tmpfs /tmp \
-            --entrypoint sh agent-sandbox:ci -ec '
+            --entrypoint sh "$AGENT_IMAGE" -ec '
               if command -v aws || command -v terraform; then
                 echo "Removed cloud tools are still installed" >&2
                 exit 1
@@ -112,9 +199,8 @@ jobs:
             '
 
       - name: Smoke test the agent image
-        if: steps.changes.outputs.image == 'true'
         run: |
-          image=agent-sandbox:ci
+          image=$AGENT_IMAGE
           test "$(docker run --rm --network none --entrypoint id "$image" -u)" = 1000
           docker run --rm --network none --entrypoint ps "$image" --version
           test "$(docker image inspect --format '{{index .Config.Labels "sandbox.agents"}}' "$image")" = 'claude codex'
@@ -145,11 +231,10 @@ jobs:
           test "$(docker run --rm --network none --entrypoint git "$image" config --get-urlmatch credential.helper https://github.com/owner/repo)" = '!gh auth git-credential'
 
       - name: Verify identity and Claude settings for a non-default runtime UID
-        if: steps.changes.outputs.image == 'true'
         run: |
           docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges:true --tmpfs /tmp --user 7777:7777 \
-            agent-sandbox:ci sh -ceu '
+            "$AGENT_IMAGE" sh -ceu '
               test "$(id -u)" = 7777
               test "$(id -g)" = 7777
               test "$(getent passwd 7777 | cut -d: -f1,6)" = agent:/home/agent
@@ -169,8 +254,39 @@ jobs:
               ssh -G -F /dev/null localhost >/dev/null
             '
 
-      # The unprivileged rootless Docker daemon does not start on this runner;
-      # the audit's Docker part runs locally (see sandbox/README.md).
+  # The unprivileged rootless Docker daemon does not start on this runner;
+  # the audit's Docker part runs locally (see sandbox/README.md).
+  audit:
+    needs: [plan, images]
+    if: needs.plan.outputs.audit == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # compose.dev.yaml names no image for the init target.
+      - name: Tag the candidates under the development image names
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          DIGESTS: ${{ needs.images.outputs.digests }}
+        run: |
+          set -euo pipefail
+          pairs=$(sandbox/bin/ci-plan targets)
+          while read -r _ name; do
+            [ "$name" != init ] || continue
+            digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
+            [ -n "$digest" ] || { echo "no candidate digest for $name" >&2; exit 1; }
+            docker pull --quiet "$IMAGE@$digest"
+            docker tag "$IMAGE@$digest" "ai-coding-sandbox-dev:$name"
+          done <<< "$pairs"
+
       - name: Audit sandbox sessions for both agents
-        if: steps.changes.outputs.image == 'true'
-        run: sandbox/bin/audit-sandbox --no-docker
+        run: sandbox/bin/audit-sandbox --no-docker --no-build
