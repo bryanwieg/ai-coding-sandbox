@@ -118,7 +118,10 @@ CMD ["/usr/local/bin/sandbox-init-config"]
 # the socket in a fresh volume; the socket is 0600.
 # ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-ssh-agent
-RUN apk add --no-cache openssh-client \
+# The stamp's date is the only reason to rerun the install; the weekly refresh changes it.
+COPY distro-refresh /tmp/distro-refresh
+RUN rm -f /tmp/distro-refresh \
+    && apk add --no-cache openssh-client \
     && install -d -m 1777 /run/ssh-agent \
     && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
     && awk 'BEGIN { for (id = 500; id <= 65533; id++) printf "sandbox:x:%d:%d::/tmp:/sbin/nologin\n", id, id }' >> /tmp/passwd \
@@ -151,7 +154,10 @@ ARG GH_CLI_KEYRING_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485
 # HTTPS proxy. The slim image has no CA bundle yet, so the pinned golang
 # image's verifies the mirror until ca-certificates installs its own.
 COPY --from=go-upstream /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.list.d/debian.sources \
+# The stamp's date is the only reason to rerun the install; the weekly refresh changes it.
+COPY distro-refresh /tmp/distro-refresh
+RUN rm -f /tmp/distro-refresh \
+    && sed -i 's|http://deb.debian.org/|https://deb.debian.org/|' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && curl --fail --silent --show-error --location \
@@ -203,6 +209,21 @@ ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
 
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
 
+# Go in its own layer as well. The home is read-only and /tmp is noexec, so
+# GOPATH, GOCACHE and GOTMPDIR (where go test and go run execute builds) live
+# in the project's cache volume at /cache. The wrapper creates GOTMPDIR. GOTOOLCHAIN=local keeps go from
+# fetching other toolchains. gopls keeps its file cache there too.
+COPY --from=go-upstream /usr/local/go /usr/local/go
+COPY --from=gopls-build /out/gopls /usr/local/bin/gopls
+COPY --chmod=0755 image/sandbox-go /usr/local/libexec/sandbox/go
+RUN ln -s /usr/local/libexec/sandbox/go /usr/local/bin/go \
+    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+ENV GOPATH=/cache/go \
+    GOCACHE=/cache/go/build-cache \
+    GOTMPDIR=/cache/go/tmp \
+    GOTOOLCHAIN=local \
+    GOPLSCACHE=/cache/gopls
+
 # Start contract: the entrypoint supplies the runtime identity for every
 # command; the default command runs /usr/local/libexec/sandbox/init.d/*, then
 # the launched agent's own init.d/* and its launcher, both under
@@ -234,21 +255,6 @@ COPY --chmod=0644 image/session-guide.md image/session-rules.md squid/base-polic
 RUN cd /usr/local/share/sandbox \
     && { cat session-guide.md; echo; cat session-rules.md; } > session-instructions.md \
     && chmod 0644 session-instructions.md
-
-# Go in its own layer as well. The home is read-only and /tmp is noexec, so
-# GOPATH, GOCACHE and GOTMPDIR (where go test and go run execute builds) live
-# in the project's cache volume at /cache. The wrapper creates GOTMPDIR. GOTOOLCHAIN=local keeps go from
-# fetching other toolchains. gopls keeps its file cache there too.
-COPY --from=go-upstream /usr/local/go /usr/local/go
-COPY --from=gopls-build /out/gopls /usr/local/bin/gopls
-COPY --chmod=0755 image/sandbox-go /usr/local/libexec/sandbox/go
-RUN ln -s /usr/local/libexec/sandbox/go /usr/local/bin/go \
-    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-ENV GOPATH=/cache/go \
-    GOCACHE=/cache/go/build-cache \
-    GOTMPDIR=/cache/go/tmp \
-    GOTOOLCHAIN=local \
-    GOPLSCACHE=/cache/gopls
 
 # Installed Go binaries come last on PATH, so they never shadow image tools.
 # The home is read-only, so interactive bash keeps its history in /tmp.
