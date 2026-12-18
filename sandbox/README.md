@@ -103,13 +103,14 @@ For `claude` and `codex`, including a shell or command in either image,
 above, before it creates a missing `.sandbox/`. It then refuses a tracked or
 linked `.sandbox/state` (see [The state folder](#the-state-folder)), prints the
 egress policy changes and replaces the proxy's copy of the policy (see
-[Egress policy](#egress-policy)), and waits for a stopping group. With the
-`ssh` profile enabled, it pulls missing images and builds images configured for
-local builds first, then unlocks SSH keys if none are loaded, prompting for
-passphrases when needed; a failed unlock stops the launch. Just before
-launching, `sandbox` checks again and waits if the group is stopping, so the
-next group starts with the current settings. If services are still running at
-the wait limit, `sandbox` names and removes the stuck containers.
+[Egress policy](#egress-policy)). Without SSH, it waits once, just before
+launching, if the session group is stopping. With the `ssh` profile enabled, it
+pulls missing images and builds images configured for local builds, waits,
+unlocks SSH keys if none are loaded, prompting for passphrases when needed (a
+failed unlock stops the launch), and checks and waits again just before
+launching. Waiting lets the next group start with the current settings. If
+services are still running at the wait limit, `sandbox` names and removes the
+stuck containers.
 
 The launch itself is one `docker compose --env-file .sandbox/env run --rm
 --pull missing --build claude` (or `codex`), which pulls missing images and
