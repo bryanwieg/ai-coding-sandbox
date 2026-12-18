@@ -66,12 +66,20 @@ instructions; the development rules here do not apply to them.
 
 ## Releases
 
-- A push to `main` publishes the images and the Compose file that every
-  project's sessions load. It also publishes `sandbox/shell/sandbox.sh`,
+- A push to `main` releases the candidate images its branch's `Sandbox image`
+  run built for `main`'s image input hash and builds no image: it versions and
+  pins them and publishes the Compose file that every project's sessions
+  load, and fails when a candidate is missing. Tests run on pushes to
+  branches other than `main`, not on pull requests or on `main`. A push to
+  `main` also publishes `sandbox/shell/sandbox.sh`,
   which every installed launcher loads on its next agent launch, with no
   release run. Changes to it must therefore keep working with the Compose
   file and images already released. Push, merge, tag, dispatch a workflow or
   release only on an explicit user request for that action.
 - The `automerge` and `automerge-squash` labels merge a pull request and
-  release it once its checks pass (`.github/workflows/automerge.yml`).
-  Adding one is a merge request: do so only when the user asks for it.
+  release it once the latest `Sandbox image` run on its head commit passed
+  (`.github/workflows/automerge.yml`). Every merging workflow merges in the
+  concurrency group `merge` and refuses a pull request that changes image
+  inputs while `main`'s moved (`sandbox/bin/ci-plan needs-rebase`); a label
+  never overrides that rule, and the owner rebases the branch. Adding a label
+  is a merge request: do so only when the user asks for it.

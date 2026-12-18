@@ -6,18 +6,13 @@ import io
 import subprocess
 import tarfile
 
-from conftest import SANDBOX, docker, docker_args, run, wait_until
+from conftest import docker, docker_args, run, target_image, wait_until
 
 IMAGE = "ai-coding-sandbox-session-daemon:test"
 
 
 def build():
-    result = docker(
-        "build --quiet --target session-daemon --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert result.returncode == 0, result.stderr
+    target_image("session-daemon", IMAGE)
 
 
 def build_context():

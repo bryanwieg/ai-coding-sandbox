@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Plans for the CI workflows, so their path map, image input hash, target
+list, candidate lookup, rebase rule and cleanup selection live in one place
+that pytest can check instead of inline in workflow steps.
+
+  ci-plan groups                     < paths  Prints static=, host=,
+                                              lifecycle=, image= and audit=
+                                              lines, each true or false, for
+                                              the changed paths on stdin.
+  ci-plan image-hash [REV]                    Prints the git tree hash of
+                                              REV's image inputs (HEAD).
+  ci-plan targets                             Prints a TARGET NAME line per
+                                              released image of
+                                              sandbox/docker-bake.json.
+  ci-plan candidates IMAGE HASH               Prints NAME=sha256:<hex> for
+                                              each IMAGE:candidate-HASH-NAME.
+  ci-plan needs-rebase HEAD [MAIN]            Exits 1 when HEAD and MAIN
+                                              (origin/main) both changed image
+                                              inputs since their merge base.
+  ci-plan stale-candidates [--days N] [--keep HASH]  < versions json
+                                              Prints the ids of package
+                                              versions that only carry
+                                              candidate tags and are older
+                                              than N days (14).
+
+Usage errors exit 2, as in release-tags.
+"""
+
+import argparse
+import datetime
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+GROUPS = ("static", "host", "lifecycle", "image", "audit")
+BAKE_FILE = pathlib.Path(__file__).resolve().parent.parent / "docker-bake.json"
+HASH_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# The only digest form pin-session-images accepts.
+DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+# Entries directly under sandbox/ that are not image inputs.
+NOT_IMAGE_INPUTS = frozenset(
+    ("bin", "shell", "tests", "README.md", "compose.dev.yaml", "compose.session.yaml")
+)
+COMPOSE_FILES = ("sandbox/compose.session.yaml", "sandbox/compose.dev.yaml")
+
+
+class PlanError(Exception):
+    pass
+
+
+def is_image_input(path):
+    parts = path.split("/", 2)
+    return len(parts) > 1 and parts[0] == "sandbox" and parts[1] not in NOT_IMAGE_INPUTS
+
+
+def path_groups(path):
+    if path.startswith(".github/workflows/") or path == "sandbox/bin/ci-plan":
+        return set(GROUPS)
+    in_sandbox = path.startswith("sandbox/")
+    image = is_image_input(path) or path in COMPOSE_FILES
+    rules = {
+        "static": in_sandbox or path == "install.sh",
+        "host": (in_sandbox and path != "sandbox/README.md") or path == "install.sh",
+        "lifecycle": path.startswith("sandbox/lifecycle/")
+        or path == "sandbox/tests/test-lifecycle.sh",
+        "image": image or path.startswith("sandbox/tests/"),
+        "audit": image
+        or path == "sandbox/bin/audit-sandbox"
+        or path.startswith("sandbox/shell/"),
+    }
+    return {group for group, selected in rules.items() if selected}
+
+
+def groups(args):
+    paths = [line.rstrip("\r\n") for line in sys.stdin]
+    selected = set().union(*(path_groups(path) for path in paths if path))
+    for group in GROUPS:
+        print(f"{group}={str(group in selected).lower()}")
+    return 0
+
+
+def git(*argv, stdin=None):
+    # An argument list, never a shell: revisions come from pull requests.
+    result = subprocess.run(
+        ("git", *argv), input=stdin, capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise PlanError(f"git {argv[0]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def resolve(rev):
+    try:
+        return git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+    except PlanError:
+        raise PlanError(f"cannot read revision {rev}") from None
+
+
+def image_entry(entry):
+    """Turns an ls-tree entry of sandbox/ into a mktree entry, or None."""
+    meta, path = entry.split("\t", 1)
+    name = path.removeprefix("sandbox/")
+    return None if name in NOT_IMAGE_INPUTS else f"{meta}\t{name}"
+
+
+def tree_hash(commit):
+    # Read from committed objects only, never the working tree.
+    listing = git("ls-tree", "-z", "--full-tree", commit, "sandbox/")
+    entries = [image_entry(entry) for entry in listing.split("\0") if entry]
+    kept = "".join(f"{entry}\0" for entry in entries if entry)
+    return git("mktree", "-z", stdin=kept).strip()
+
+
+def image_hash(args):
+    print(tree_hash(resolve(args.rev)))
+    return 0
+
+
+def bake_targets():
+    """Returns the (TARGET, NAME) pairs of the bake file's default group."""
+    try:
+        bake = json.loads(BAKE_FILE.read_text())
+        names = bake["group"]["default"]["targets"]
+        return [(bake["target"][name]["target"], name) for name in names]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise PlanError(f"cannot read sandbox/docker-bake.json: {error!r}") from None
+
+
+def targets(args):
+    pairs = bake_targets()
+    print("".join(f"{target} {name}\n" for target, name in pairs), end="")
+    return 0
+
+
+def candidate_digest(reference):
+    """Returns the digest of a pushed tag, or None when it cannot be resolved."""
+    command = ("docker", "buildx", "imagetools", "inspect", reference)
+    try:
+        result = subprocess.run(
+            (*command, "--format", "{{.Manifest.Digest}}"),
+            capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return None
+    digest = result.stdout.strip()
+    valid = result.returncode == 0 and DIGEST_PATTERN.fullmatch(digest)
+    return digest if valid else None
+
+
+def candidates(args):
+    names = [name for _, name in bake_targets()]
+    digests = {
+        name: candidate_digest(f"{args.image}:candidate-{args.hash}-{name}")
+        for name in names
+    }
+    missing = [name for name in names if digests[name] is None]
+    if missing:
+        raise PlanError(f"no candidate for hash {args.hash}: {' '.join(missing)}")
+    print("".join(f"{name}={digests[name]}\n" for name in names), end="")
+    return 0
+
+
+def needs_rebase(args):
+    head, main = resolve(args.head), resolve(args.main)
+    try:
+        base = git("merge-base", head, main).strip()
+    except PlanError:
+        raise PlanError(f"no merge base of {args.head} and {args.main}") from None
+    base_hash = tree_hash(base)
+    if tree_hash(head) != base_hash and tree_hash(main) != base_hash:
+        print(
+            f"rebase needed: {args.head} and {args.main} both changed image inputs"
+            f" since their merge base {base}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def version_time(version):
+    """Returns a version's updated_at, or None when it is not a zoned ISO time."""
+    try:
+        updated = datetime.datetime.fromisoformat(version["updated_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return updated if updated.tzinfo else None
+
+
+def version_tags(version):
+    """Returns a version's tags, or None when they are not a list of strings."""
+    try:
+        tags = version["metadata"]["container"]["tags"]
+    except (KeyError, TypeError):
+        return None
+    valid = isinstance(tags, list) and all(isinstance(tag, str) for tag in tags)
+    return tags if valid else None
+
+
+def is_stale(version, cutoff, keep):
+    # Malformed versions are never selected: their ids get deleted.
+    if not isinstance(version, dict) or type(version.get("id")) is not int:
+        return False
+    tags, updated = version_tags(version), version_time(version)
+    if not tags or updated is None:
+        return False
+    only_candidates = all(tag.startswith("candidate-") for tag in tags)
+    kept = keep is not None and any(tag.startswith(f"candidate-{keep}-") for tag in tags)
+    return only_candidates and not kept and updated < cutoff
+
+
+def stale_candidates(args):
+    try:
+        versions = json.load(sys.stdin)
+    except ValueError as error:
+        raise PlanError(f"package versions are not JSON: {error}") from None
+    if not isinstance(versions, list):
+        raise PlanError("package versions are not a JSON array")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=args.days)
+    stale = [v["id"] for v in versions if is_stale(v, cutoff, args.keep)]
+    print("".join(f"{version_id}\n" for version_id in stale), end="")
+    return 0
+
+
+def hash_argument(value):
+    if not HASH_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError("must be 40 or 64 lowercase hex characters")
+    return value
+
+
+def image_argument(value):
+    if not value or value.startswith("-") or any(c.isspace() for c in value):
+        raise argparse.ArgumentTypeError(
+            "must be non-empty, not begin with '-' and hold no whitespace"
+        )
+    return value
+
+
+def revision_argument(value):
+    if value.startswith("-"):
+        raise argparse.ArgumentTypeError("must not begin with '-'")
+    return value
+
+
+def days_argument(value):
+    if not value.isdigit():
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return int(value)
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="ci-plan")
+    commands = root.add_subparsers(dest="command", required=True)
+    commands.add_parser("groups").set_defaults(run=groups)
+    command = commands.add_parser("image-hash")
+    command.add_argument("rev", nargs="?", default="HEAD", type=revision_argument)
+    command.set_defaults(run=image_hash)
+    commands.add_parser("targets").set_defaults(run=targets)
+    command = commands.add_parser("candidates")
+    command.add_argument("image", type=image_argument)
+    command.add_argument("hash", type=hash_argument)
+    command.set_defaults(run=candidates)
+    command = commands.add_parser("needs-rebase")
+    command.add_argument("head", type=revision_argument)
+    command.add_argument("main", nargs="?", default="origin/main", type=revision_argument)
+    command.set_defaults(run=needs_rebase)
+    command = commands.add_parser("stale-candidates")
+    command.add_argument("--days", type=days_argument, default=14)
+    command.add_argument("--keep", type=hash_argument)
+    command.set_defaults(run=stale_candidates)
+    return root
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        return args.run(args)
+    except PlanError as error:
+        print(f"ci-plan: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,19 +4,14 @@ volume, and an agent container that holds the session open."""
 import threading
 import time
 
-from conftest import SANDBOX, docker, wait_until
+from conftest import docker, target_image, wait_until
 
 IMAGE = "ai-coding-sandbox-session-lifecycle:test"
 BROKER = "/usr/local/bin/sandbox-lifecycle"
 
 
 def build():
-    result = docker(
-        "build --quiet --target session-lifecycle --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert result.returncode == 0, result.stderr
+    target_image("session-lifecycle", IMAGE)
 
 
 class Lifecycle:

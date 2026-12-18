@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from conftest import SANDBOX, docker
+from conftest import SANDBOX, docker, target_image
 
 pytestmark = [
     pytest.mark.docker,
@@ -27,12 +27,7 @@ def test_the_initializer_writes_the_project_files(exec_tmp):
     if uid == 0:
         uid = gid = 7777
         project.chmod(0o777)
-    built = docker(
-        "build --quiet --target session-init --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert built.returncode == 0, built.stderr
+    target_image("session-init", IMAGE)
     result = docker(
         "run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL"
         " --security-opt no-new-privileges --user {user} -v {mount}"

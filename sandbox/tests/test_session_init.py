@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_args, run, write_stub
+from conftest import SANDBOX, docker_args, run, target_image, write_stub
 from lifecycle import Lifecycle, build
 
 pytestmark = [
@@ -30,11 +30,8 @@ STUBS = {
 
 @pytest.fixture(scope="module")
 def broker(label, run_id):
-    """A broker whose session an agent of the base image holds open."""
-    built = docker(
-        "build --quiet --target base --tag {tag} {context}", tag=IMAGE, context=SANDBOX
-    )
-    assert built.returncode == 0, built.stderr
+    """A broker whose session an agent of the agent image holds open."""
+    target_image("agent", IMAGE)
     build()
     held = Lifecycle(f"{run_id}-init", label)
     held.start()

@@ -1,13 +1,14 @@
 name: Release
 
-# Builds every session image, then publishes the Compose artifact with each
-# image pinned by digest.
+# Releases the candidate images the Sandbox image workflow built for main's
+# image input hash (bin/ci-plan candidates) without building any, then
+# publishes the Compose artifact with each image pinned by digest.
 #
 # Versions: each release gets an ID from its UTC date, such as 2026.11.19,
 # with _1, _2 and so on for later releases that day; it tags the Compose
 # artifact and the commit. Every image is versioned by the release ID's date,
 # such as agent-2026.11.19 (the agent image holds both CLIs, so no single
-# agent version names it); a rebuild of the same version appends _1, _2 and
+# agent version names it); a changed image the same day appends _1, _2 and
 # so on.
 # An image whose content matches its newest version (ignoring the build time
 # and the commit label) keeps that version and digest, so sessions download
@@ -28,12 +29,8 @@ on:
       - "!sandbox/README.md"
       - "!sandbox/compose.dev.yaml"
       - ".github/workflows/release.yml"
-  # Weekly rebuilds refresh apt/apk packages even when no pinned version
-  # changes. Dependabot proposes updates to the pinned images themselves.
-  schedule:
-    - cron: "17 6 * * 1"
-  # Also dispatched by dependabot-automerge.yml, whose merges do not trigger
-  # push workflows.
+  # Also dispatched by automerge.yml, claude-stable.yml, distro-refresh.yml and
+  # dependabot-automerge.yml, whose merges do not trigger push workflows.
   workflow_dispatch:
 
 # Queue rather than cancel, so the moving tags, the release IDs and the
@@ -62,8 +59,30 @@ jobs:
             sed 's|.*refs/tags/||' | sandbox/bin/release-tags next "$date")
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      names: ${{ steps.plan.outputs.names }}
+      hash: ${{ steps.plan.outputs.hash }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The bake file lists the released images; their candidates are tagged
+      # by the image input hash.
+      - name: List the images
+        id: plan
+        run: |
+          set -euo pipefail
+          names=$(sandbox/bin/ci-plan targets | jq -Rnc '[inputs | split(" ")[1]]')
+          hash=$(sandbox/bin/ci-plan image-hash)
+          echo "Releasing $names for image input hash $hash"
+          {
+            echo "names=$names"
+            echo "hash=$hash"
+          } >> "$GITHUB_OUTPUT"
+
   images:
-    needs: release-id
+    needs: [release-id, plan]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,14 +92,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - {target: session-init, name: init}
-          - {target: agent, name: agent}
-          - {target: session-daemon, name: docker-daemon}
-          - {target: session-proxy, name: proxy}
-          - {target: session-forwarder, name: forwarder}
-          - {target: session-ssh-agent, name: ssh-agent}
-          - {target: session-lifecycle, name: lifecycle}
+        name: ${{ fromJSON(needs.plan.outputs.names) }}
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       NAME: ${{ matrix.name }}
@@ -118,30 +130,21 @@ jobs:
           url: https://github.com/oras-project/oras/releases/download/v1.3.6/oras_1.3.6_linux_amd64.tar.gz
           checksum: 66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
 
-      # Pushed by digest only; the next step decides on its tags.
-      - name: Build the ${{ matrix.name }} image
+      # Fails, naming the hash and every missing image, unless the branch run
+      # pushed all candidates; the next step decides on their tags.
+      - name: Find the ${{ matrix.name }} candidate
         id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: ./sandbox
-          file: ./sandbox/Dockerfile
-          platforms: linux/amd64
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          target: ${{ matrix.target }}
-          # Package indexes changing does not invalidate a RUN cache entry.
-          # Refresh installed distro packages weekly; retain the independent
-          # npm and Python install caches.
-          no-cache-filters: ${{ github.event_name == 'schedule' && 'base,session-ssh-agent' || '' }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: |
-            type=gha,scope=sandbox-image-${{ matrix.name }}
-            type=gha,scope=sandbox-image-agent
-          cache-to: type=gha,scope=sandbox-image-${{ matrix.name }},mode=max,ignore-error=true
+        env:
+          HASH: ${{ needs.plan.outputs.hash }}
+        run: |
+          set -euo pipefail
+          digests=$(sandbox/bin/ci-plan candidates "$IMAGE" "$HASH")
+          printf '%s\n' "$digests"
+          digest=$(printf '%s\n' "$digests" | sed -n "s/^$NAME=//p")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      # Keep the newest version when the build matches it; otherwise tag the
-      # build with the next version. Either way, NAME-latest follows.
+      # Keep the newest version when the candidate matches it; otherwise tag the
+      # candidate with the next version. Either way, NAME-latest follows.
       - name: Tag the version
         id: version
         env:

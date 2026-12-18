@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_name, wait_until
+from conftest import docker, docker_name, target_image, wait_until
 from lifecycle import Lifecycle, build, wait_status
 
 pytestmark = [pytest.mark.docker, pytest.mark.timeout(600)]
@@ -32,12 +32,7 @@ FAKE = "https:\n  - fake.example\nhosts:\n  fake.example: {upstream}\n"
 def network(label, run_id):
     """The proxy image, the lifecycle broker an agent holds, an internal
     network and a fake upstream on it serving pinned-ok on every tested port."""
-    result = docker(
-        "build --quiet --target session-proxy --tag {tag} {context}",
-        tag=IMAGE,
-        context=SANDBOX,
-    )
-    assert result.returncode == 0, result.stderr
+    target_image("session-proxy", IMAGE)
     build()
     broker = Lifecycle(f"{run_id}-proxy-broker", label)
     broker.start()

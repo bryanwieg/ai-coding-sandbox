@@ -2,12 +2,19 @@ name: Claude Code stable
 
 # The image pins the Claude Code release npm tags `stable`, not the newest
 # one, so Dependabot does not track it. Daily, when the stable tag moved,
-# this opens a pull request pinning it, runs the Sandbox image checks on it,
-# and merges and releases it once they pass. Pull requests and pushes made
-# with GITHUB_TOKEN start no workflows, so this dispatches the checks and
-# waits for them, and dispatches the release after the merge, as
-# automerge.yml does. A pull request whose checks failed stays open for a
-# person; while its branch exists, later runs leave that version alone.
+# this opens a pull request pinning it, labeled automerge-squash. Pushes
+# made with GITHUB_TOKEN start no workflows, so the bump job then takes up
+# every open pin pull request, this run's and ones earlier runs left open:
+# one that changes image inputs while main's image inputs moved
+# (ci-plan needs-rebase) is rebased on main and pushed, and one whose head
+# has no passed Sandbox image run gets one dispatched and waited for. A pull
+# request whose rebase conflicts or whose checks fail stays open for a
+# person, and the next run takes it up again.
+#
+# The merge job then merges, as automerge.yml does, in the concurrency group
+# merge that every merging workflow shares, so merges run one at a time; it
+# sweeps every eligible pull request and dispatches the release after a
+# merge. It checks out main only and never runs pull request code.
 on:
   schedule:
     # 14:00 in Chicago during standard time.
@@ -28,8 +35,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
 
-      - name: Pin the stable version, check it and merge it
+      - name: Open a pull request pinning the stable version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -38,6 +48,8 @@ jobs:
         run: |
           set -euo pipefail
 
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898388+github-actions[bot]@users.noreply.github.com'
           stable=$(npm view "$PACKAGE" dist-tags.stable)
           pinned=$(jq -r --arg p "$PACKAGE" '.dependencies[$p]' "$MANIFEST")
           if [[ "$stable" == "$pinned" ]]; then
@@ -46,37 +58,220 @@ jobs:
           fi
           branch=claude-stable/$stable
           if [[ -n "$(git ls-remote --heads origin "$branch")" ]]; then
-            echo "$branch exists; its pull request needs a person."
+            echo "$branch exists; the next step takes up its pull request."
             exit 0
           fi
 
           jq --arg p "$PACKAGE" --arg v "$stable" '.dependencies[$p] = $v' "$MANIFEST" > "$RUNNER_TEMP/package.json"
           cp "$RUNNER_TEMP/package.json" "$MANIFEST"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898388+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
           git commit -q -am "Pin Claude Code $stable, npm's stable release"
           git push -q origin "$branch"
-          head=$(git rev-parse HEAD)
-          gh pr create --base main --head "$branch" \
+          # The next step runs ci-plan from main.
+          git switch -q main
+          gh pr create --base main --head "$branch" --label automerge-squash \
             --title "Pin Claude Code $stable, npm's stable release" \
-            --body "npm's \`stable\` tag moved from $pinned to $stable. Opened by \`claude-stable.yml\`, which merges it once the Sandbox image checks it dispatched pass."
+            --body "npm's \`stable\` tag moved from $pinned to $stable. Opened by \`claude-stable.yml\`, which runs the Sandbox image checks on it; its merge job merges it once they pass."
 
-          gh workflow run sandbox-image.yml --ref "$branch"
-          run_id=
-          for _ in $(seq 30); do
-            sleep 10
-            run_id=$(gh run list --workflow sandbox-image.yml --branch "$branch" --event workflow_dispatch \
-              --json databaseId,headSha --jq "map(select(.headSha == \"$head\")) | first | .databaseId // empty")
-            [[ -z "$run_id" ]] || break
-          done
-          if [[ -z "$run_id" ]]; then
-            echo "The dispatched Sandbox image run did not appear." >&2
-            exit 1
+      - name: Rebase and check every open pin pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Rebase in a worktree, leaving the main checkout alone; the lease
+          # refuses the push if the branch moved after it was read.
+          rebase_branch() {
+            local branch="$1" old="$2" tree="$RUNNER_TEMP/rebase"
+            git worktree add -q --detach "$tree" "$old" || return 1
+            if ! git -C "$tree" rebase -q origin/main; then
+              git -C "$tree" rebase --abort
+              git worktree remove --force "$tree"
+              echo "$branch: the rebase on main conflicts; it needs a person" >&2
+              return 1
+            fi
+            rebased="$(git -C "$tree" rev-parse HEAD)"
+            git worktree remove --force "$tree"
+            git push -q --force-with-lease="refs/heads/$branch:$old" origin "$rebased:refs/heads/$branch"
+          }
+
+          # Pushes made with GITHUB_TOKEN start no workflows, so dispatch
+          # the checks and wait for the run on this head, newer than any
+          # earlier dispatched run.
+          check_branch() {
+            local branch="$1" head="$2" before run_id=
+            before="$(gh run list --workflow sandbox-image.yml --branch "$branch" --event workflow_dispatch \
+              --json databaseId --jq 'map(.databaseId) | max // 0')"
+            gh workflow run sandbox-image.yml --ref "$branch"
+            for _ in $(seq 30); do
+              sleep 10
+              run_id="$(gh run list --workflow sandbox-image.yml --branch "$branch" --event workflow_dispatch \
+                --json databaseId,headSha |
+                jq -r --arg head "$head" --argjson before "$before" \
+                  'map(select(.headSha == $head and .databaseId > $before)) | first | .databaseId // empty')"
+              [[ -z "$run_id" ]] || break
+            done
+            if [[ -z "$run_id" ]]; then
+              echo "$branch: the dispatched Sandbox image run did not appear" >&2
+              return 1
+            fi
+            gh run watch "$run_id" --exit-status --interval 60 > /dev/null
+          }
+
+          prs="$(gh pr list --state open --limit 200 \
+            --json number,headRefName,headRefOid,isCrossRepository --jq '
+              .[] | select((.isCrossRepository | not) and (.headRefName | startswith("claude-stable/")))
+              | [.number, .headRefOid, .headRefName] | @tsv')"
+
+          failed=0
+          while IFS=$'\t' read -r -u 3 number head branch; do
+            [[ -n "$number" ]] || continue
+            echo "PR #$number ($branch) at $head"
+            if ! git fetch -q --no-tags origin \
+              +refs/heads/main:refs/remotes/origin/main "refs/pull/$number/head"; then
+              echo "PR #$number: cannot fetch $head" >&2
+              failed=1
+              continue
+            fi
+            if ! out="$(sandbox/bin/ci-plan needs-rebase "$head" origin/main 2>&1)"; then
+              if [[ "$out" != "rebase needed"* ]]; then
+                echo "PR #$number: cannot check $head: $out" >&2
+                failed=1
+                continue
+              fi
+              echo "PR #$number: $out"
+              if ! rebase_branch "$branch" "$head"; then
+                failed=1
+                continue
+              fi
+              head="$rebased"
+              echo "PR #$number: rebased on main to $head"
+            fi
+            # The latest Sandbox image run on the head commit, of any event,
+            # must have passed.
+            if ! conclusion="$(gh api \
+              "repos/$GH_REPO/actions/workflows/sandbox-image.yml/runs?head_sha=$head" \
+              --jq '.workflow_runs | sort_by(.created_at) | last | .conclusion // ""')"; then
+              echo "PR #$number: cannot read the runs on $head" >&2
+              failed=1
+              continue
+            fi
+            if [[ "$conclusion" == success ]]; then
+              echo "PR #$number: checks on $head passed"
+              continue
+            fi
+            if ! check_branch "$branch" "$head"; then
+              echo "PR #$number: Sandbox image on $head did not pass; it needs a person" >&2
+              failed=1
+            fi
+          done 3<<<"$prs"
+          exit "$failed"
+
+  merge:
+    needs: bump
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: merge
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge every eligible pull request whose checks passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Run main's rule on fresh objects; refusals other than a rebase
+          # are errors of the check itself.
+          rebase_checked() {
+            local number="$1" head="$2" dependabot="$3" out
+            if ! git fetch -q --no-tags origin \
+              +refs/heads/main:refs/remotes/origin/main "refs/pull/$number/head" ||
+              ! out="$(sandbox/bin/ci-plan needs-rebase "$head" origin/main 2>&1)"; then
+              if [[ "${out:-}" != "rebase needed"* ]]; then
+                echo "PR #$number: cannot check $head: ${out:-fetch failed}" >&2
+                return 2
+              fi
+              echo "PR #$number: $out"
+              if [[ "$dependabot" == true ]]; then
+                gh pr comment "$number" --body "@dependabot rebase"
+              fi
+              return 1
+            fi
+          }
+
+          # Another merge landing seconds earlier makes GitHub refuse this
+          # one with "Base branch was modified"; retry only that refusal.
+          merge_one() {
+            local number="$1" head="$2" method="$3" dependabot="$4" attempt out status
+            for attempt in 1 2 3 4 5; do
+              status=0
+              rebase_checked "$number" "$head" "$dependabot" || status=$?
+              case "$status" in
+                1) return 1 ;;
+                2) return 2 ;;
+              esac
+              # --match-head-commit refuses the merge if a commit was pushed
+              # after the checks ran.
+              if out="$(gh pr merge "$number" "$method" --delete-branch \
+                --match-head-commit "$head" 2>&1)"; then
+                echo "$out"
+                return 0
+              fi
+              echo "PR #$number: $out" >&2
+              if [[ "$out" != *"Base branch was modified"* || "$attempt" == 5 ]]; then
+                return 2
+              fi
+              sleep $((attempt * 5))
+            done
+          }
+
+          prs="$(gh pr list --state open --limit 200 \
+            --json number,isDraft,headRefOid,headRefName,author,labels --jq '
+              .[] | select(.isDraft | not)
+              | (.author.login | IN("dependabot", "dependabot[bot]", "app/dependabot")) as $bot
+              | [.labels[].name] as $labels
+              | (if $bot or ($labels | index("automerge-squash")) then "--squash"
+                 elif ($labels | index("automerge")) then "--merge"
+                 else empty end) as $method
+              | [.number, .headRefOid, $method, $bot, .headRefName] | @tsv')"
+
+          merged=0
+          failed=0
+          while IFS=$'\t' read -r -u 3 number head method dependabot branch; do
+            [[ -n "$number" ]] || continue
+            echo "PR #$number ($branch) at $head"
+            # The latest Sandbox image run on the head commit, of any event,
+            # must have passed.
+            if ! conclusion="$(gh api \
+              "repos/$GH_REPO/actions/workflows/sandbox-image.yml/runs?head_sha=$head" \
+              --jq '.workflow_runs | sort_by(.created_at) | last | .conclusion // ""')"; then
+              echo "PR #$number: cannot read the runs on $head" >&2
+              failed=1
+              continue
+            fi
+            if [[ "$conclusion" != success ]]; then
+              echo "PR #$number: checks on $head have not passed (${conclusion:-none})"
+              continue
+            fi
+            status=0
+            merge_one "$number" "$head" "$method" "$dependabot" || status=$?
+            case "$status" in
+              0) merged=$((merged + 1)) ;;
+              2) failed=1 ;;
+            esac
+          done 3<<<"$prs"
+
+          # Merges made with GITHUB_TOKEN do not trigger push workflows, so
+          # dispatch the release, which ships main's candidates.
+          if ((merged > 0)); then
+            gh workflow run release.yml --ref main
           fi
-          gh run watch "$run_id" --exit-status --interval 60 > /dev/null
-
-          # --match-head-commit refuses the merge if a commit was pushed
-          # after the checks ran.
-          gh pr merge "$branch" --squash --delete-branch --match-head-commit "$head"
-          gh workflow run release.yml --ref main
+          exit "$failed"

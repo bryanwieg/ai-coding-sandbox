@@ -9,7 +9,14 @@ import subprocess
 
 import pytest
 
-from conftest import SANDBOX, docker, docker_args, docker_name, run, wait_until
+from conftest import (
+    docker,
+    docker_args,
+    docker_name,
+    run,
+    target_image,
+    wait_until,
+)
 from lifecycle import Lifecycle, build, wait_status
 
 pytestmark = [pytest.mark.docker, pytest.mark.timeout(300)]
@@ -27,10 +34,7 @@ DOCKER_VARIABLES = {
 
 @pytest.fixture(scope="module")
 def image():
-    result = docker(
-        "build --quiet --target base --tag {tag} {context}", tag=IMAGE, context=SANDBOX
-    )
-    assert result.returncode == 0, result.stderr
+    target_image("agent", IMAGE)
     build()
     return IMAGE
 

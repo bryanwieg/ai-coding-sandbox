@@ -31,19 +31,28 @@ LOCKED = shlex.split(
 )
 # A tmpfs with exec standing in for the project's cache volume.
 CACHE = ["--tmpfs", "/cache:rw,exec,nosuid,nodev,mode=1777"]
+# The --image REF of each Dockerfile TARGET, set when pytest configures the run;
+# helpers without a pytest request read it here.
+IMAGES = {}
 
 
 def pytest_addoption(parser):
     parser.addoption(
         "--image",
-        default=None,
-        help="agent image the image tests run against; by default the "
-        f"checkout's agent target is built as {AGENT_IMAGE}",
+        action="append",
+        default=[],
+        metavar="[TARGET=]REF",
+        help="image the image tests use for Dockerfile TARGET (default agent) "
+        "instead of building it from the checkout; repeatable",
     )
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "docker: the test needs a Docker daemon")
+    pairs = (value.partition("=") for value in config.getoption("--image"))
+    IMAGES.update(
+        (target, ref) if sep else ("agent", target) for target, sep, ref in pairs
+    )
 
 
 def run(args, **kwargs):
@@ -94,20 +103,31 @@ def owner_keeping_daemon():
         )
 
 
+def target_image(target, tag):
+    """TAG, holding the --image REF given for Dockerfile TARGET, pulled if
+    missing, or else TARGET built from the checkout."""
+    ref = IMAGES.get(target)
+    if ref is None:
+        build = docker(
+            "build --quiet --target {target} --tag {tag} {context}",
+            target=target,
+            tag=tag,
+            context=SANDBOX,
+        )
+        assert build.returncode == 0, build.stderr
+        return tag
+    if docker("image inspect {ref}", ref=ref).returncode != 0:
+        pull = docker("pull --quiet {ref}", ref=ref)
+        assert pull.returncode == 0, pull.stderr
+    tagged = docker("image tag {ref} {tag}", ref=ref, tag=tag)
+    assert tagged.returncode == 0, tagged.stderr
+    return tag
+
+
 @pytest.fixture(scope="session")
-def agent_image(request):
-    """The agent image under test: the --image tag, or the checkout's agent
-    target, built once per run."""
-    image = request.config.getoption("--image")
-    if image:
-        return image
-    build = docker(
-        "build --quiet --target agent --tag {tag} {context}",
-        tag=AGENT_IMAGE,
-        context=SANDBOX,
-    )
-    assert build.returncode == 0, build.stderr
-    return AGENT_IMAGE
+def agent_image():
+    """The agent image under test, got once per run."""
+    return target_image("agent", AGENT_IMAGE)
 
 
 def in_container(image, script, options=(), user="", entrypoint=True):
