@@ -10,9 +10,9 @@
 #
 # Profiles: claude and codex (selected by the run command), docker (the
 # session daemon), publish (ports to the host), ssh (the ssh-agent sidecar and
-# ssh-unlock), and tools (trust and the migrate-*-state services). Shared
-# state lives in external volumes created once per machine; see the sandbox
-# README. The lifecycle service coordinates each project's session group.
+# ssh-unlock), and tools (trust). Shared state lives in external volumes
+# created once per machine; see the sandbox README. The lifecycle service
+# coordinates each project's session group.
 #
 # SANDBOX_DAEMON_EGRESS=direct (set on the host, in .sandbox/env) gives the
 # session daemon, and so the containers it runs, a direct route out instead of
@@ -144,21 +144,6 @@ x-hardened: &hardened
     - ALL
   security_opt:
     - no-new-privileges:true
-
-x-migrate-state: &migrate-state
-  <<: *hardened
-  profiles: ["tools"]
-  image: ghcr.io/bryanwieg/ai-coding-sandbox:agent-latest
-  entrypoint: ["/usr/local/bin/sandbox-migrate-state"]
-  user: "0:0"
-  cap_add:
-    - CHOWN
-    - FOWNER
-    - DAC_OVERRIDE
-  network_mode: none
-  environment:
-    SANDBOX_STATE_OWNER: "${SANDBOX_UID}:${SANDBOX_GID}"
-    SANDBOX_MIGRATE_MODE: "${SANDBOX_MIGRATE_MODE:-copy}"
 
 services:
   # Owns the group's lifetime. Every session service and agent waits for it
@@ -431,32 +416,11 @@ services:
       - {type: bind, source: "${PWD}/.sandbox/egress-policy.yaml", target: /etc/squid/project-policy.yaml, read_only: true, bind: {create_host_path: false}}
       - {type: volume, source: trust, target: /trust}
 
-  # Copy of run-sandbox state into the shared volumes, one agent at a time,
-  # from the old Compose project's volume (default: this checkout's folder
-  # name, ai-coding-sandbox):
-  #   SANDBOX_MIGRATE_FROM=<old project> docker compose \
-  #     --env-file .sandbox/env run --rm migrate-claude-state
-  # SANDBOX_MIGRATE_MODE=merge adds another old Claude volume's conversations
-  # and memory to state already migrated, without overwriting anything.
-  migrate-claude-state:
-    <<: *migrate-state
-    volumes:
-      - {type: volume, source: old-claude-state, target: /from/claude, read_only: true}
-      - {type: volume, source: claude-state, target: /to/claude}
-
-  migrate-codex-state:
-    <<: *migrate-state
-    volumes:
-      - {type: volume, source: old-codex-state, target: /from/codex, read_only: true}
-      - {type: volume, source: codex-state, target: /to/codex}
-
 volumes:
   lifecycle:
   claude-state: {name: ai-coding-sandbox-claude-state, external: true}
   codex-state: {name: ai-coding-sandbox-codex-state, external: true}
   trust: {name: ai-coding-sandbox-trust, external: true}
-  old-claude-state: {name: "${SANDBOX_MIGRATE_FROM:-ai-coding-sandbox}_claude-state", external: true}
-  old-codex-state: {name: "${SANDBOX_MIGRATE_FROM:-ai-coding-sandbox}_codex-state", external: true}
   docker-data:
   cache:
   docker-certs:

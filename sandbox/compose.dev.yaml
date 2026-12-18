@@ -32,14 +32,6 @@ services:
     <<: *dev
     image: ai-coding-sandbox-dev:agent
     build: {context: ., target: agent}
-  migrate-claude-state:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
-  migrate-codex-state:
-    <<: *dev
-    image: ai-coding-sandbox-dev:agent
-    build: {context: ., target: agent}
   egress-proxy:
     <<: *dev
     image: ai-coding-sandbox-dev:proxy

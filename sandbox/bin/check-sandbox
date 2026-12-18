@@ -38,7 +38,7 @@ other_volume=$(check_project=sandbox-check-other render_session -f "$session_fil
 printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg other_volume "$other_volume" --arg keys /tmp/sandbox-check-keys '
     def root: test("^(0(:|$)|root(:|$))");
     def caps($name):
-        if ($name | test("-state-init$|^migrate-")) then ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+        if ($name | test("-state-init$")) then ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
         elif $name == "docker" then ["SETGID", "SETUID"]
         else [] end;
     def nets: (.networks // {}) | keys;
@@ -48,8 +48,7 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     [$s | to_entries[] | .key as $name | .value.volumes[]? |
         select(.source == "lifecycle") | {service: $name, mount: .}] as $socket_mounts |
     (($s | keys) == ["claude", "claude-state-init", "codex", "codex-state-init", "docker",
-        "egress-proxy", "lifecycle", "migrate-claude-state", "migrate-codex-state", "publish",
-        "ssh-agent", "ssh-unlock", "trust"]) and
+        "egress-proxy", "lifecycle", "publish", "ssh-agent", "ssh-unlock", "trust"]) and
     all($s | to_entries[]; .key as $name | .value |
         (.read_only == true) and
         (.cap_drop == ["ALL"]) and
@@ -61,8 +60,8 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
         ([ (.volumes // [])[] | select(((.source // "") + " " + .target) | test("docker\\.sock")) ] | length == 0) and
         (if $name == "docker" then true
          else (.security_opt | index("no-new-privileges:true") != null) end) and
-        (if (.user | root) then ($name | test("-state-init$|^migrate-|^trust$")) else true end) and
-        (if ($name | test("-state-init$|^migrate-|^trust$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
+        (if (.user | root) then ($name | test("-state-init$|^trust$")) else true end) and
+        (if ($name | test("-state-init$|^trust$|^ssh-|^lifecycle$")) then .network_mode == "none" else true end) and
         (if $name == "publish" then true else ((.ports // []) | length == 0) end) and
         (if ([ (.volumes // [])[] | select(.target == "/keys") ] | length > 0)
          then ($name | test("^ssh-")) and all(.volumes[] | select(.target == "/keys"); .read_only == true)
