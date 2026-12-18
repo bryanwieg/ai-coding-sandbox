@@ -91,46 +91,12 @@ COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/s
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "docker", "--", "/usr/local/bin/sandbox-dockerd"]
 USER 1000
 
-# Published port forwarder. It only relays the ports in SANDBOX_PUBLISH_PORTS
-# from the host to the session daemon, and ends with the session group.
-FROM alpine/socat:1.8.1.3@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed AS session-forwarder
-USER 65534:65534
-COPY --chmod=0755 image/sandbox-forward /usr/local/bin/sandbox-forward
-COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
-ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "publish", "--", "/usr/local/bin/sandbox-forward"]
-
 # The session group's lifecycle broker owns the socket directories.
 FROM scratch AS session-lifecycle
 COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
 COPY --from=lifecycle-build --chown=13:13 /out/run/ /run/
 USER 13:13
 ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "serve"]
-
-# Offline project initializer, independent of both agent images.
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-init
-COPY --chmod=0755 image/sandbox-init-config /usr/local/bin/sandbox-init-config
-USER 65534:65534
-CMD ["/usr/local/bin/sandbox-init-config"]
-
-# SSH agent sidecar. Only it and its unlock command mount the key folder;
-# agents get just the socket. The socket directory is sticky and
-# world-writable so that the runtime UID, unknown at build time, can create
-# the socket in a fresh volume; the socket is 0600.
-# ssh-keygen needs a user entry, so runtime UIDs 500 to 65533 get fixed ones.
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS session-ssh-agent
-# The stamp's date is the only reason to rerun the install; the weekly refresh changes it.
-COPY distro-refresh /tmp/distro-refresh
-RUN rm -f /tmp/distro-refresh \
-    && apk add --no-cache openssh-client \
-    && install -d -m 1777 /run/ssh-agent \
-    && awk -F: '$3 < 500 || $3 > 65533' /etc/passwd > /tmp/passwd \
-    && awk 'BEGIN { for (id = 500; id <= 65533; id++) printf "sandbox:x:%d:%d::/tmp:/sbin/nologin\n", id, id }' >> /tmp/passwd \
-    && mv /tmp/passwd /etc/passwd \
-    && chmod 0644 /etc/passwd
-COPY --chmod=0755 image/sandbox-ssh-agent image/sandbox-ssh-unlock /usr/local/bin/
-COPY --from=lifecycle-build --chmod=0755 /out/sandbox-lifecycle /usr/local/bin/sandbox-lifecycle
-ENTRYPOINT ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
-USER 65534:65534
 
 # One tools image for the project initializer, the published port forwarder and
 # the SSH agent sidecar and unlock command. It has no ENTRYPOINT, so that

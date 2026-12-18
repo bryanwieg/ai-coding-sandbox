@@ -1,4 +1,4 @@
-"""The session-forwarder image against a real session daemon: a single port
+"""The tools image's forwarder against a real session daemon: a single port
 and a range reach containers in the daemon from the host, extra TCP slots and
 UDP slots do too, idle UDP clients expire without stopping the relay, unset
 ports exit cleanly, invalid values and more than 100 ports in all are refused,
@@ -23,7 +23,9 @@ pytestmark = [
     pytest.mark.timeout(600),
 ]
 
-IMAGE = "ai-coding-sandbox-session-forwarder:test"
+IMAGE = "ai-coding-sandbox-tools:test"
+# What compose.session.yaml's publish entrypoint passes sandbox-lifecycle.
+ENTRYPOINT = ["run", "publish", "--", "/usr/local/bin/sandbox-forward"]
 BUSYBOX = "busybox:1.37"
 BASE = 20000 + os.getpid() % 10000
 UDP_BASE = BASE + 10
@@ -35,7 +37,7 @@ def setup(label, run_id):
     networks, and a daemon serving HTTP on BASE to BASE+2 and UDP echo on
     UDP_BASE and UDP_BASE+1."""
     build_daemon()
-    target_image("session-forwarder", IMAGE)
+    target_image("session-tools", IMAGE)
     build_lifecycle()
     broker = Lifecycle(f"{run_id}-forwarder-broker", label)
     broker.start()
@@ -63,7 +65,7 @@ def setup(label, run_id):
             f"mkdir /w && echo reply-{port} > /w/index.html && httpd -f -p 8080 -h /w",
         )
         assert served.returncode == 0, served.stderr
-    # UDP echo services, using the forwarder image's socat.
+    # UDP echo services, using the tools image's socat.
     for port in (UDP_BASE, UDP_BASE + 1):
         served = daemon.client(
             *("run", "-d", "-p", f"{port}:9000/udp", "--entrypoint", "socat", IMAGE),
@@ -111,7 +113,8 @@ def forwarders(setup, label, run_id, request):
         created = docker(
             "create --name {name} --label {label} --network {publish} --user 65534:65534"
             " --read-only --cap-drop ALL --security-opt no-new-privileges"
-            " -e SANDBOX_PUBLISH_PORTS={ports} {mount} {options} {image}",
+            " -e SANDBOX_PUBLISH_PORTS={ports} {mount} {options}"
+            " --entrypoint /usr/local/bin/sandbox-lifecycle {image} {command}",
             name=forwarder.name,
             label=label,
             publish=publish,
@@ -119,6 +122,7 @@ def forwarders(setup, label, run_id, request):
             mount=admitted_by.mount("services"),
             options=list(options),
             image=IMAGE,
+            command=ENTRYPOINT,
         )
         assert created.returncode == 0, created.stderr
         docker(

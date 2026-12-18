@@ -274,14 +274,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # compose.dev.yaml names no image for the init target.
       - name: Tag the candidates under the development image names
         env:
           REFS: ${{ needs.images.outputs.refs }}
         run: |
           set -euo pipefail
           while read -r _ name ref; do
-            [ "$name" != init ] || continue
             docker pull --quiet "$ref"
             docker tag "$ref" "ai-coding-sandbox-dev:$name"
           done <<< "$REFS"

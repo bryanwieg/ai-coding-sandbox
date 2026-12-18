@@ -50,7 +50,7 @@ updates:
     # Daily, and without the default 3-day cooldown for the images that supply
     # the toolchains, the egress proxy and the session daemon, so a fix
     # reaches the image within a day. The one group keeps it to one pull
-    # request per run. Alpine and socat keep the default cooldown.
+    # request per run. Alpine keeps the default cooldown.
     directory: /sandbox
     schedule:
       interval: daily

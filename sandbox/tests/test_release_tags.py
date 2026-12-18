@@ -60,8 +60,8 @@ def tags(stdin, *args):
             LIST, ("last", "claude"), "claude-2.1.327_10", id="newest agent version tag"
         ),
         pytest.param(
-            "forwarder-latest\nforwarder-sha-1\n",
-            ("last", "forwarder"),
+            "tools-latest\ntools-sha-1\n",
+            ("last", "tools"),
             "",
             id="moving and commit tags are not versions",
         ),

@@ -319,7 +319,8 @@ services:
   publish:
     <<: *hardened
     profiles: ["publish"]
-    image: ghcr.io/bryanwieg/ai-coding-sandbox:forwarder-latest
+    image: ghcr.io/bryanwieg/ai-coding-sandbox:tools-latest
+    entrypoint: ["/usr/local/bin/sandbox-lifecycle", "run", "publish", "--", "/usr/local/bin/sandbox-forward"]
     depends_on:
       lifecycle: {condition: service_healthy}
       docker: {condition: service_healthy, required: false}
@@ -349,7 +350,8 @@ services:
   ssh-agent:
     <<: *hardened
     profiles: ["ssh"]
-    image: ghcr.io/bryanwieg/ai-coding-sandbox:ssh-agent-latest
+    image: ghcr.io/bryanwieg/ai-coding-sandbox:tools-latest
+    entrypoint: ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]
     depends_on:
       lifecycle: {condition: service_healthy}
     user: "${SANDBOX_UID}:${SANDBOX_GID}"
@@ -365,7 +367,7 @@ services:
   ssh-unlock:
     <<: *hardened
     profiles: ["ssh"]
-    image: ghcr.io/bryanwieg/ai-coding-sandbox:ssh-agent-latest
+    image: ghcr.io/bryanwieg/ai-coding-sandbox:tools-latest
     entrypoint: ["/usr/local/bin/sandbox-ssh-unlock"]
     depends_on:
       ssh-agent: {condition: service_started}

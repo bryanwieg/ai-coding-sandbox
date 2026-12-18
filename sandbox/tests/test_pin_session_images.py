@@ -9,7 +9,7 @@ import pytest
 from conftest import SANDBOX, run
 
 PIN = SANDBOX / "bin" / "pin-session-images"
-IMAGES = ["agent", "docker-daemon", "proxy", "forwarder", "ssh-agent", "lifecycle"]
+IMAGES = ["agent", "docker-daemon", "proxy", "tools", "lifecycle"]
 
 
 def digest(n):
@@ -17,7 +17,7 @@ def digest(n):
 
 
 def test_every_image_is_pinned(tmp_path):
-    numbers = [1, 3, 4, 5, 6, 7]
+    numbers = [1, 3, 4, 6, 7]
     result = run([str(PIN), *(f"{i}={digest(n)}" for i, n in zip(IMAGES, numbers))])
     assert result.returncode == 0, result.stderr
     pinned = result.stdout

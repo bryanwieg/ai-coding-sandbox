@@ -450,8 +450,9 @@ sandbox-status() {
         echo 'sandbox-status: no session group is running for this project.'
 }
 
-# Runs sandbox-init-config from the dedicated init image, offline, writing into the
-# current folder. SANDBOX_INIT_IMAGE selects another image.
+# Runs sandbox-init-config from the tools image, released as init-latest,
+# offline, writing into the current folder. SANDBOX_INIT_IMAGE selects another
+# image.
 # shellcheck disable=SC2120 # users pass the arguments
 sandbox-init() {
     docker run --rm --pull=always -it --network none --read-only --tmpfs /tmp \

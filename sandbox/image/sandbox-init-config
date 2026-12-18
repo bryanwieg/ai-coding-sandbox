@@ -1,6 +1,7 @@
 #!/bin/sh
 # Creates a project's .sandbox/ folder for the sandbox's Compose file. It
-# runs once per project, before .sandbox/env exists, from the project root:
+# runs once per project from the tools image, released as init-latest,
+# before .sandbox/env exists, from the project root:
 #
 #   docker run --rm --pull=always -it --user "$(id -u):$(id -g)" -v "$PWD:/project" \
 #     -e HOST_PWD="$PWD" ghcr.io/bryanwieg/ai-coding-sandbox:init-latest \

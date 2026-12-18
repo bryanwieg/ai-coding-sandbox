@@ -108,6 +108,14 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     # The unset slots leave one loopback placeholder with a random host port.
     ([ $s.publish.ports[] | [.host_ip, .published, .target] ] ==
         [["127.0.0.1", "8000", 8000], ["127.0.0.1", "8001", 8001], ["127.0.0.1", null, 9]]) and
+    # The tools image has no ENTRYPOINT, so each of its services sets its own.
+    ([ $s.publish, $s["ssh-agent"], $s["ssh-unlock"] | .image ] | unique ==
+        ["ghcr.io/bryanwieg/ai-coding-sandbox:tools-latest"]) and
+    ($s.publish.entrypoint ==
+        ["/usr/local/bin/sandbox-lifecycle", "run", "publish", "--", "/usr/local/bin/sandbox-forward"]) and
+    ($s["ssh-agent"].entrypoint ==
+        ["/usr/local/bin/sandbox-lifecycle", "run", "ssh-agent", "--", "/usr/local/bin/sandbox-ssh-agent"]) and
+    ($s["ssh-unlock"].entrypoint == ["/usr/local/bin/sandbox-ssh-unlock"]) and
     ([ $s | to_entries[] | select(.value.networks // {} | has("session-uplink")) | .key ] == ["egress-proxy"]) and
     ([ $s | to_entries[] | select(.value.networks // {} | has("session-publish")) | .key ] == ["publish"]) and
     ([ $s | to_entries[] | select(.value.networks // {} | keys | any(startswith("session-daemon-"))) | .key ] == ["docker"]) and
