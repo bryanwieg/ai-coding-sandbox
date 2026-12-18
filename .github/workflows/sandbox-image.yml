@@ -61,7 +61,7 @@ jobs:
       contents: read
       packages: write
     outputs:
-      digests: ${{ steps.candidates.outputs.digests }}
+      refs: ${{ steps.candidates.outputs.refs }}
     steps:
       - uses: actions/checkout@v7
 
@@ -73,7 +73,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The bake file names every target, its tag and its registry cache.
+      # The bake file names every target, its tag and its registry cache. The
+      # test jobs read only the refs joined here, one TARGET NAME REF line per
+      # released target.
       - name: Find or bake the candidates
         id: candidates
         env:
@@ -87,8 +89,18 @@ jobs:
             docker buildx bake --file sandbox/docker-bake.json --push
             digests=$(sandbox/bin/ci-plan candidates "$IMAGE" "$HASH")
           fi
-          printf '%s\n' "$digests"
-          { echo 'digests<<EOF'; printf '%s\n' "$digests"; echo EOF; } >> "$GITHUB_OUTPUT"
+          pairs=$(sandbox/bin/ci-plan targets)
+          refs=
+          while read -r target name; do
+            digest=$(printf '%s\n' "$digests" | sed -n "s/^$name=//p")
+            if [ -z "$digest" ]; then
+              echo "No candidate digest for $name" >&2
+              exit 1
+            fi
+            refs+="$target $name $IMAGE@$digest"$'\n'
+          done <<< "$pairs"
+          printf '%s' "$refs"
+          { echo 'refs<<EOF'; printf '%s' "$refs"; echo EOF; } >> "$GITHUB_OUTPUT"
 
   static:
     needs: plan
@@ -138,8 +150,7 @@ jobs:
       contents: read
       packages: read
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
-      DIGESTS: ${{ needs.images.outputs.digests }}
+      REFS: ${{ needs.images.outputs.refs }}
     steps:
       - uses: actions/checkout@v7
 
@@ -152,23 +163,18 @@ jobs:
       - name: Session image tests
         run: |
           set -euo pipefail
-          pairs=$(sandbox/bin/ci-plan targets)
           images=()
-          while read -r target name; do
-            digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
-            images+=(--image "$target=$IMAGE@$digest")
-          done <<< "$pairs"
+          while read -r target name ref; do
+            images+=(--image "$target=$ref")
+            [ "$name" != agent ] || echo "AGENT_IMAGE=$ref" >> "$GITHUB_ENV"
+          done <<< "$REFS"
           python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
           python3 -m pytest sandbox/tests -m docker "${images[@]}" \
               --ignore=sandbox/tests/test_session_daemon.py \
               --ignore=sandbox/tests/test_session_forwarder.py
 
       - name: Pull the agent candidate
-        run: |
-          set -euo pipefail
-          digest=$(printf '%s\n' "$DIGESTS" | sed -n 's/^agent=//p')
-          docker pull --quiet "$IMAGE@$digest"
-          echo "AGENT_IMAGE=$IMAGE@$digest" >> "$GITHUB_ENV"
+        run: docker pull --quiet "$AGENT_IMAGE"
 
       - name: Verify shared image dependencies
         run: |
@@ -273,17 +279,14 @@ jobs:
       # compose.dev.yaml names no image for the init target.
       - name: Tag the candidates under the development image names
         env:
-          IMAGE: ghcr.io/${{ github.repository }}
-          DIGESTS: ${{ needs.images.outputs.digests }}
+          REFS: ${{ needs.images.outputs.refs }}
         run: |
           set -euo pipefail
-          pairs=$(sandbox/bin/ci-plan targets)
-          while read -r _ name; do
+          while read -r _ name ref; do
             [ "$name" != init ] || continue
-            digest=$(printf '%s\n' "$DIGESTS" | sed -n "s/^$name=//p")
-            docker pull --quiet "$IMAGE@$digest"
-            docker tag "$IMAGE@$digest" "ai-coding-sandbox-dev:$name"
-          done <<< "$pairs"
+            docker pull --quiet "$ref"
+            docker tag "$ref" "ai-coding-sandbox-dev:$name"
+          done <<< "$REFS"
 
       - name: Audit sandbox sessions for both agents
         run: sandbox/bin/audit-sandbox --no-docker --no-build
