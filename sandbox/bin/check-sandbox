@@ -100,10 +100,15 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
             [["/workspace/sandbox-check", false], ["/workspace/sandbox-check/.sandbox", true]])) and
     (($s["egress-proxy"] | nets) == ["session-internal", "session-uplink"]) and
     ([ $s["egress-proxy"].volumes[] |
-        [.type, .source, .target, (.read_only == true), (.bind.create_host_path != false), (.volume.subpath // null)] ] ==
-        [["volume", "lifecycle", "/run/sandbox-lifecycle", true, true, "services"],
-         ["bind", ($reference + "/src/project/.sandbox/state"), "/etc/squid/state", true, true, null],
-         ["bind", ($reference + "/src/project/.sandbox/egress-policy.yaml"), "/etc/squid/project-policy.yaml", true, false, null]]) and
+        [.type, .source, .target, (.read_only == true), (.volume.subpath // null)] ] ==
+        [["volume", "lifecycle", "/run/sandbox-lifecycle", true, "services"],
+         ["bind", ($reference + "/src/project/.sandbox/state"), "/etc/squid/state", true, null],
+         ["bind", ($reference + "/src/project/.sandbox/egress-policy.yaml"), "/etc/squid/project-policy.yaml", true, null]]) and
+    # The state folder may be created; a missing policy file must not become a
+    # folder. Compose 2 leaves a false create_host_path out of the render and
+    # Compose 5 a true one, so only the two together show both settings.
+    ([ $s["egress-proxy"].volumes[] | select(.type == "bind") | .bind.create_host_path ] |
+        (.[0] != false) and (.[1] != true) and (.[0] != .[1])) and
     (($s.publish | nets) == ["session-internal", "session-publish"]) and
     # The unset slots leave one loopback placeholder with a random host port.
     ([ $s.publish.ports[] | [.host_ip, .published, .target] ] ==
