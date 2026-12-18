@@ -1020,7 +1020,8 @@ paths to the test groups to run:
 | `image` | the Docker tests, the agent image checks | image inputs, the Compose files, `sandbox/tests/` |
 | `audit` | `audit-sandbox --no-docker --no-build` | image inputs, the Compose files, `bin/audit-sandbox`, `sandbox/shell/` |
 
-Any change under `.github/workflows/` or to `bin/ci-plan` selects every group.
+Any change under `.github/workflows/`, to `bin/ci-plan` or to `bin/ci_merge.py`
+selects every group.
 A push that changes no path of any group, such as one to `README.md`, runs
 only the plan job, which passes. A run dispatched by hand
 (`gh workflow run sandbox-image.yml --ref <branch>`) selects every group.
@@ -1131,14 +1132,17 @@ Every workflow that merges (`automerge.yml`, `dependabot-automerge.yml`,
 `claude-stable.yml` and `distro-refresh.yml`) merges only in a job of the one
 concurrency group `merge`, so merges run one at a time. That job checks out
 `main` only, fetches the pull request's commits as git objects without running
-them, and runs `bin/ci-plan needs-rebase` immediately before each merge. A
+them, and runs `bin/ci-plan merge-sweep`, which runs
+`bin/ci-plan needs-rebase` immediately before each merge. A
 pull request that changes image inputs while `main`'s image inputs moved since
 their merge base is refused, because no branch run built the resulting hash.
 Its owner rebases it: Dependabot's gets the comment `@dependabot rebase`, the
-two bot workflows rebase their own branches and dispatch a new run, and a
-person rebases by hand. Pull requests that change no image input need not be
-up to date. After a merge the workflow dispatches `release.yml`, because
-merges made with the workflow's token start no push workflows.
+two bot workflows run `bin/ci-plan bot-branches` with their branch prefix,
+which rebases their own branches that need it and dispatches and waits for a
+new check, and a person rebases by hand. Pull requests that change no image
+input need not be up to date. After a merge `merge-sweep` dispatches
+`release.yml`, because merges made with the workflow's token start no push
+workflows.
 
 `candidate-cleanup.yml` (`Candidate cleanup`) runs daily at 07:30 UTC and
 deletes package versions whose every tag starts with `candidate-` and that
@@ -1245,9 +1249,14 @@ git diff --name-only origin/main... | sandbox/bin/ci-plan groups  # static=true 
 sandbox/bin/ci-plan image-hash [REV]                # the image input hash of REV (HEAD)
 sandbox/bin/ci-plan targets                         # TARGET NAME of each released image
 sandbox/bin/ci-plan candidates IMAGE HASH           # NAME=sha256:... per candidate, needs a registry login
-sandbox/bin/ci-plan needs-rebase BRANCH [origin/main]  # exits 1, "rebase needed", if both changed image inputs
+sandbox/bin/ci-plan needs-rebase BRANCH [origin/main]  # exits 0, or 3 with "rebase needed" if both changed image inputs, 1 on an error
 sandbox/bin/ci-plan stale-candidates [--days N] [--keep HASH] < versions.json  # ids the cleanup deletes
+sandbox/bin/ci-plan merge-sweep                     # merges the open pull requests that passed
+sandbox/bin/ci-plan bot-branches PREFIX             # rebases and checks the open PRs of PREFIX branches
 ```
+
+`merge-sweep` and `bot-branches` act on the open pull requests through `gh` and
+`git push`, so they are not local checks.
 
 `candidates` exits 1 and names the hash and the missing targets when a
 candidate is absent.
