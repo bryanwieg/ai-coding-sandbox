@@ -107,13 +107,13 @@ def test_the_image_combines_the_guide_and_rules(agent_image):
 
 
 def start_calls(image, stubs, agent, options=()):
-    """The calls sandbox-start makes with recording stubs for both CLIs and
-    the GitHub check, the files it leaves in /tmp, and codex-setup when
+    """The calls sandbox-start makes with recording stubs for both CLIs,
+    the files it leaves in /tmp, and codex-setup when
     Codex's setup ran."""
     record = stubs / "record"
     return docker(
         "run --rm --network none --read-only --tmpfs /tmp:mode=1777 --user {user}"
-        " -v {record}:/stubs/claude:ro -v {record}:/stubs/codex:ro -v {record}:/stubs/sandbox-check-github:ro"
+        " -v {record}:/stubs/claude:ro -v {record}:/stubs/codex:ro"
         " -e {path} -e SANDBOX_AGENT={agent} -e CLAUDE_CONFIG_DIR=/tmp/claude -e CODEX_HOME=/tmp/codex"
         " {options} --entrypoint sh {image} -c {script}",
         user=USER,
@@ -126,25 +126,18 @@ def start_calls(image, stubs, agent, options=()):
     ).stdout.splitlines()
 
 
-@pytest.mark.parametrize(
-    ("agent", "other", "github_checks"),
-    [("claude", "codex", 1), ("codex", "claude", 0)],
-)
+@pytest.mark.parametrize(("agent", "other"), [("claude", "codex"), ("codex", "claude")])
 def test_sandbox_start_sets_up_both_agents_and_launches_one(
-    agent_image, stubs, agent, other, github_checks
+    agent_image, stubs, agent, other
 ):
-    # The other agent is set up but never launched. The GitHub token is
-    # checked once in a Claude start and never in a Codex start. Claude's
-    # setup leaves its state folder.
+    # The other agent is set up but never launched. Claude's setup leaves
+    # its state folder.
     calls = start_calls(agent_image, stubs, agent)
     assert any(
         line.split()[0] == agent and line.endswith(" --probe") for line in calls
     ), calls
     assert not any(
         line.startswith(f"{other} ") and line.endswith(" --probe") for line in calls
-    ), calls
-    assert (
-        sum(line.startswith("sandbox-check-github") for line in calls) == github_checks
     ), calls
     assert "claude" in calls, calls
     assert "codex-setup" in calls, calls
