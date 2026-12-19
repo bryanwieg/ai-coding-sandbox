@@ -210,6 +210,25 @@ def exec_tmp():
     shutil.rmtree(path, ignore_errors=True)
 
 
+@pytest.fixture
+def session_group(exec_tmp, run_id, docker_name):
+    """Makes the test's session group (see session_group.py), given a broker
+    startup window or none; the group is removed after the test."""
+    # session_group imports this module's helpers, so it loads on first use.
+    from session_group import SessionGroup
+
+    groups = []
+
+    def make(startup_seconds=None):
+        name = f"{run_id}-{docker_name}"
+        groups.append(SessionGroup(name, exec_tmp, startup_seconds))
+        return groups[-1]
+
+    yield make
+    for group in groups:
+        group.close()
+
+
 def write_stub(folder, name, body):
     """Write an executable shell stub NAME in FOLDER and return its path."""
     path = Path(folder) / name

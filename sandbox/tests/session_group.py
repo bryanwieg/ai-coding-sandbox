@@ -80,10 +80,15 @@ class SessionGroup:
     def _shell(self, args):
         return ["bash", "-c", SOURCED, "bash", str(LAUNCHER), *args]
 
-    def host(self, *args):
-        """Run ARGS, such as `sandbox-stop`, with the launcher's functions."""
+    def host(self, *args, timeout=None):
+        """Run ARGS, such as `sandbox-stop`, with the launcher's functions; a
+        run that outlives TIMEOUT seconds is killed and exits 124."""
         return run(
-            self._shell(args), cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL
+            self._shell(args),
+            cwd=self.folder,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
         )
 
     def launch(self, *args):
@@ -97,6 +102,12 @@ class SessionGroup:
             stderr=subprocess.STDOUT,
             text=True,
         )
+
+    def session(self, script):
+        """Start a claude session that runs SCRIPT, without a terminal and
+        with the images as they are; its output goes to the Popen's stdout."""
+        run_session = "docker compose --env-file .sandbox/env run --pull never --rm -T"
+        return self.launch(*run_session.split(), "claude", "sh", "-ceu", script)
 
     def compose(self, *args):
         """Run `docker compose ARGS` for this group."""
@@ -114,6 +125,24 @@ class SessionGroup:
         return dict(
             line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
         )
+
+    def agent_joined(self):
+        """Whether the broker lists the claude agent."""
+        return (self.status() or {}).get("agents") == "claude"
+
+    def running(self, *services):
+        """The running containers of SERVICES, or of every service."""
+        listed = self.compose(
+            "--profile", "*", "ps", "-a", "-q", "--status", "running", *services
+        )
+        assert listed.returncode == 0, listed.stderr
+        return listed.stdout.split()
+
+    def containers(self, *filters):
+        """Every container of the project, running or not, matching FILTERS."""
+        selectors = [f"label=com.docker.compose.project={self.project}", *filters]
+        options = [option for value in selectors for option in ("--filter", value)]
+        return docker("ps -aq {options}", options=options).stdout.split()
 
     def held(self, marker):
         """A session script that exits 0 once MARKER exists in the project."""
