@@ -187,7 +187,7 @@ container.
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Startup without an agent (tests: `SANDBOX_LIFECYCLE_STARTUP_SECONDS`, 5 to 600 s) | 120 s | broker |
+| Startup without an agent (tests only: `SANDBOX_LIFECYCLE_STARTUP_SECONDS`, 5 to 600 s; `check-sandbox` rejects it in `compose.session.yaml`) | 120 s | broker |
 | Idle after the last agent | 2 s | broker |
 | Join margin (`starting` is not joinable below it) | 5 s | broker |
 | Drain limit | 25 s | broker |
