@@ -18,11 +18,12 @@ that pytest can check instead of inline in workflow steps.
                                               (origin/main) both changed image
                                               inputs since their merge base,
                                               0 when not and 1 on an error.
-  ci-plan stale-candidates [--days N] [--keep HASH]  < versions json
-                                              Prints the ids of package
-                                              versions that only carry
-                                              candidate tags and are older
-                                              than N days (14).
+  ci-plan stale-versions IMAGE [--days N] [--keep HASH]  < versions json
+                                              Prints the ids of IMAGE's
+                                              package versions that are older
+                                              than N days (14) and that no
+                                              current image, build cache or
+                                              candidate of HASH needs.
   ci-plan merge-sweep                         Merges the open pull requests
                                               that passed, as the merge jobs
                                               of the workflows do.
@@ -50,6 +51,8 @@ BAKE_FILE = pathlib.Path(__file__).resolve().parent.parent / "docker-bake.json"
 HASH_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The only digest form pin-session-images accepts.
 DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+# The tag of an attestation or signature names its subject's digest.
+ATTESTATION_TAG = re.compile(r"sha256-([0-9a-f]{64})")
 # Entries directly under sandbox/ that are not image inputs.
 NOT_IMAGE_INPUTS = frozenset(
     ("bin", "shell", "tests", "README.md", "compose.dev.yaml", "compose.session.yaml")
@@ -210,19 +213,34 @@ def version_tags(version):
     return tags if valid else None
 
 
-def is_stale(version, cutoff, keep):
+def manifest_children(reference):
+    """Returns the digests the index at reference lists; none for a manifest."""
+    command = ("docker", "buildx", "imagetools", "inspect", "--raw", reference)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        manifests = json.loads(result.stdout).get("manifests", [])
+        return [manifest["digest"] for manifest in manifests]
+    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError, KeyError, TypeError):
+        raise PlanError(f"cannot read the manifest of {reference}") from None
+
+
+def well_formed(version):
     # Malformed versions are never selected: their ids get deleted.
-    if not isinstance(version, dict) or type(version.get("id")) is not int:
-        return False
-    tags, updated = version_tags(version), version_time(version)
-    if not tags or updated is None:
-        return False
-    only_candidates = all(tag.startswith("candidate-") for tag in tags)
-    kept = keep is not None and any(tag.startswith(f"candidate-{keep}-") for tag in tags)
-    return only_candidates and not kept and updated < cutoff
+    return (
+        isinstance(version, dict)
+        and type(version.get("id")) is int
+        and isinstance(version.get("name"), str)
+        and DIGEST_PATTERN.fullmatch(version["name"])
+        and version_tags(version) is not None
+        and version_time(version) is not None
+    )
 
 
-def stale_candidates(args):
+def stale_versions(args):
+    """Prints the ids of the versions no rule keeps. Kept are the versions
+    updated since the cutoff, the ones tagged as a released image's latest or
+    build cache or as a candidate of the kept hash, the attestations of kept
+    versions and whatever a kept tagged version's index lists."""
     try:
         versions = json.load(sys.stdin)
     except ValueError as error:
@@ -231,8 +249,32 @@ def stale_candidates(args):
         raise PlanError("package versions are not a JSON array")
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=args.days)
-    stale = [v["id"] for v in versions if is_stale(v, cutoff, args.keep)]
-    print("".join(f"{version_id}\n" for version_id in stale), end="")
+    names = [name for _, name in bake_targets()]
+    # sandbox-init pulls init-latest, which the release moves with tools-latest.
+    current = {"init-latest"}
+    current.update(tag for name in names for tag in (f"{name}-latest", f"buildcache-{name}"))
+
+    def holds(tag):
+        candidate = args.keep is not None and tag.startswith(f"candidate-{args.keep}-")
+        return tag in current or candidate
+
+    versions = [version for version in versions if well_formed(version)]
+    kept = {
+        version["name"] for version in versions
+        if version_time(version) >= cutoff or any(map(holds, version_tags(version)))
+    }
+    for version in versions:
+        subjects = map(ATTESTATION_TAG.match, version_tags(version))
+        if any(subject and f"sha256:{subject[1]}" in kept for subject in subjects):
+            kept.add(version["name"])
+    for version in versions:
+        if version["name"] in kept and version_tags(version):
+            kept.update(manifest_children(f"{args.image}@{version['name']}"))
+    stale = [version for version in versions if version["name"] not in kept]
+    # Tagged versions first, so a run that stops early leaves no tag on a
+    # version whose parts are gone; then the oldest.
+    stale.sort(key=lambda version: (not version_tags(version), version_time(version)))
+    print("".join(f"{version['id']}\n" for version in stale), end="")
     return 0
 
 
@@ -278,10 +320,11 @@ def parser():
     command.add_argument("head", type=revision_argument)
     command.add_argument("main", nargs="?", default="origin/main", type=revision_argument)
     command.set_defaults(run=needs_rebase)
-    command = commands.add_parser("stale-candidates")
+    command = commands.add_parser("stale-versions")
+    command.add_argument("image", type=image_argument)
     command.add_argument("--days", type=days_argument, default=14)
     command.add_argument("--keep", type=hash_argument)
-    command.set_defaults(run=stale_candidates)
+    command.set_defaults(run=stale_versions)
     commands.add_parser("merge-sweep").set_defaults(run=ci_merge.merge_sweep)
     command = commands.add_parser("bot-branches")
     command.add_argument("prefix")

@@ -1115,13 +1115,19 @@ input need not be up to date. After a merge `merge-sweep` dispatches
 `release.yml`, because merges made with the workflow's token start no push
 workflows.
 
-`candidate-cleanup.yml` (`Candidate cleanup`) runs daily at 07:30 UTC and
-deletes package versions whose every tag starts with `candidate-` and that
-were last updated more than 14 days ago, except the candidates of `main`'s
-current image input hash. GHCR deletes a version with all of its tags, so a
-version that also carries a release tag such as `agent-2026.12.01`, a
-`buildcache-` version or an untagged one is never deleted, and a released
-image keeps its `candidate-<hash>-<name>` tag.
+`image-cleanup.yml` (`Image cleanup`) runs after each successful release and
+deletes the image package's versions that were last updated more than 14 days
+ago and that nothing current needs (`bin/ci-plan stale-versions`). It keeps
+the versions tagged `NAME-latest` or `buildcache-NAME` for a released image,
+`init-latest` and the candidates of `main`'s current image input hash, with
+their attestations (the `sha256-<digest>` tags) and the untagged manifests
+their indexes list. Everything else goes with all of its tags: older release
+versions, other branches' candidates, images that are no longer released and
+untagged versions nothing kept lists. Only the current release is certain to
+keep its images: an earlier Compose release loses an image once that image's
+version is 14 days old. One run deletes at most 800 versions and the next run
+continues. Dispatch it with `dry_run` to list what a run would delete without
+deleting anything. The Compose package is not cleaned.
 
 Publishing uses the workflow's `GITHUB_TOKEN`; no registry secret is needed.
 GHCR creates new packages as private: make the image and Compose packages
@@ -1226,7 +1232,7 @@ sandbox/bin/ci-plan image-hash [REV]                # the image input hash of RE
 sandbox/bin/ci-plan targets                         # TARGET NAME of each released image
 sandbox/bin/ci-plan candidates IMAGE HASH           # NAME=sha256:... per candidate, needs a registry login
 sandbox/bin/ci-plan needs-rebase BRANCH [origin/main]  # exits 0, or 3 with "rebase needed" if both changed image inputs, 1 on an error
-sandbox/bin/ci-plan stale-candidates [--days N] [--keep HASH] < versions.json  # ids the cleanup deletes
+sandbox/bin/ci-plan stale-versions IMAGE [--days N] [--keep HASH] < versions.json  # ids the cleanup deletes, needs a registry login
 sandbox/bin/ci-plan merge-sweep                     # merges the open pull requests that passed
 sandbox/bin/ci-plan bot-branches PREFIX             # rebases and checks the open PRs of PREFIX branches
 ```
