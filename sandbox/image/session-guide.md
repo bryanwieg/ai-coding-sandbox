@@ -127,8 +127,6 @@ is useful only when `ssh` is on and keys are unlocked.
 
 Environment variables and secrets for both agents and the commands they run,
 such as
-`GITHUB_PERSONAL_ACCESS_TOKEN` (for Claude's GitHub plugin, checked at each
-Claude start) or
 the session cleanup settings `SANDBOX_SCRATCHPAD_DAYS`, `SANDBOX_CACHE_MAX_MB`,
 `SANDBOX_EXIT_CLEANUP` and `SANDBOX_EXIT_CURATE`, or `AI_CODEX` (`off` turns Codex off, for the
 agent and for phased-delivery), as
@@ -215,7 +213,7 @@ policy and SSH settings) can be committed to share them with the project.
 - All traffic leaves through the egress proxy (`HTTPS_PROXY`), which allows
   only listed destinations: HTTPS (port 443) to the base list (the model
   APIs, sign-in, Claude's user content hosts, Google Cloud Storage
-  (`storage.googleapis.com`), GitHub including its MCP endpoint,
+  (`storage.googleapis.com`), GitHub,
   the VS Code Marketplace, GitLab, Docker Hub, GHCR and LSCR including
   subdomains, PyPI, the Go module proxy and checksum database, and a broad
   list of documentation, reference, Q&A and source code sites) plus the

@@ -15,7 +15,6 @@ https:
   - .github.com
   - .github.io
   - .githubusercontent.com
-  - .githubcopilot.com
   # GitHub's LFS object storage. Only this bucket, not all of S3.
   - github-cloud.s3.amazonaws.com
   # Docker Hub, for image pulls by the session Docker daemon.
