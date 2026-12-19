@@ -393,7 +393,7 @@ container goes:
   entries in which nothing changed during the same last
   `SANDBOX_SCRATCHPAD_DAYS` session days, then, while the volume holds more
   than `SANDBOX_CACHE_MAX_MB` (default 3072), the least recently changed
-  ones, naming what it removed. The image's own caches (`go`, `gopls`,
+  ones, naming what it removed. The image's own caches (`go`,
   `vscode`) are never deleted; when they alone exceed the cap, the start
   warns. Sessions of a project share the volume, so the cap can delete an
   entry another running session uses.
@@ -413,7 +413,7 @@ aging out, and `SANDBOX_CACHE_MAX_MB` sets the `/cache` cap in MB (`off` for non
 | `.ai-scratchpad/` in the project | Writable agent scratch space, ignored by Git; tidied by the agent at exit, and entries untouched for the project's last `SANDBOX_SCRATCHPAD_DAYS` session days (default 7, `off` keeps them) are deleted at start, except plans in `plans/` and to-do lists (`todo*`) |
 | `~/.claude` and `~/.codex`, the agents' state volumes | Writable, shared by all projects |
 | `/tmp` | Writable, emptied whenever the container starts |
-| `/cache` | Writable, the project's `cache` volume; at start, entries other than `go`, `gopls` and `vscode` age out like the scratchpad's and are capped at `SANDBOX_CACHE_MAX_MB` (default 3072) |
+| `/cache` | Writable, the project's `cache` volume; at start, entries other than `go` and `vscode` age out like the scratchpad's and are capped at `SANDBOX_CACHE_MAX_MB` (default 3072) |
 | `~/.ssh` | `.sandbox/ssh`, read-only |
 
 Everything else, including the root filesystem, `/run` and the home
@@ -838,7 +838,7 @@ in the state volume; a `remove <plugin>@<marketplace>` or
 ## Tools in the image
 
 The agent image has Node.js, Python 3 with `pytest`, `pytest-timeout`, `pytest-xdist`, `pycodestyle`, Ruff, PyYAML,
-Scapy and python-on-whales, Go with GCC for cgo, the gopls and Pyright language servers, PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI, `jq`, ShellCheck, netcat, the OpenSSH client, and the Docker CLI with its `compose`
+Scapy and python-on-whales, Go with GCC for cgo, PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI, `jq`, ShellCheck, netcat, the OpenSSH client, and the Docker CLI with its `compose`
 and `buildx` plugins.
 The container supports source editing and lint, style and test tooling, not a
 FreeBSD package build.
@@ -855,12 +855,6 @@ of the project share it, it persists between sessions, and `down -v` or
 C library headers are installed, so cgo and the race detector work. Modules
 download through the base policy's `proxy.golang.org`; private modules that
 bypass it need their Git host (GitHub and GitLab are in the base list).
-
-gopls is built from the Go module in [`gopls/`](gopls/), which pins its
-version, and installed as `/usr/local/bin/gopls`. `GOPLSCACHE` puts its file
-cache in `/cache/gopls`, in the same volume, because the home is read-only.
-Pyright (`pyright` and `pyright-langserver`) is pinned in `package.json` and
-installed in `/opt/node-tools`.
 
 The default shell is `/bin/bash` (both the login shell and `$SHELL`), and
 both agent services use the hostname `sandbox`. Start one with
@@ -1069,8 +1063,7 @@ GitHub refuses attestations for private repositories owned by a user account,
 so the release skips them while this one is private and the pinned digests
 are the only check.
 
-Dependabot checks daily for Codex, Pyright (`package.json`),
-gopls (the `sandbox/gopls` module) and the Docker images (including the SDK
+Dependabot checks daily for Codex and the Docker images (including the SDK
 supplying PowerShell and the `golang` image supplying Go). These skip
 Dependabot's default 3-day cooldown, except Alpine. Its weekly
 maintenance group covers Compose images, GitHub Actions

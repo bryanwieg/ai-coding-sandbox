@@ -69,7 +69,7 @@ last session ends.
   top-level entries in which nothing changed during the project's last
   `SANDBOX_SCRATCHPAD_DAYS` session days, then, while it holds more than
   `SANDBOX_CACHE_MAX_MB` (default 3072), the least recently changed ones;
-  `go`, `gopls` and `vscode` stay. Put each venv or tool in its own
+  `go` and `vscode` stay. Put each venv or tool in its own
   top-level folder and expect to recreate it. Everything else outside the
   agents' state volumes is read-only, including the home directory.
 - `.ai-scratchpad/` in the project is the agents' own working folder for
@@ -182,8 +182,6 @@ policy and SSH settings) can be committed to share them with the project.
   cgo. `GOPATH`, Go's caches
   and `GOTMPDIR` persist in `/cache/go`; `go install`ed binaries come last on
   `PATH`.
-- Language servers: gopls for Go (its cache is in `/cache/gopls`) and Pyright
-  for Python (`pyright`, `pyright-langserver`).
 - Also installed: PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI
   (`gh`), jq, ShellCheck, netcat, the OpenSSH client, zip and unzip. There
   is no make.

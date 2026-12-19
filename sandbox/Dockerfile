@@ -15,12 +15,6 @@ RUN cd /src \
     && install -d -m 0755 /out/run/sandbox-lifecycle/agents \
         /out/run/sandbox-lifecycle/services /out/run/sandbox-lifecycle/daemon
 
-# Dependabot tracks gopls through gopls/go.mod; go.sum verifies the download.
-FROM go-upstream AS gopls-build
-COPY gopls/ /src/
-RUN cd /src \
-    && CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags='-s -w' -o /out/gopls golang.org/x/tools/gopls
-
 FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS python-runtime
 
 # Keep independently updated dependencies out of each other's build cache.
@@ -28,12 +22,6 @@ COPY requirements.txt /opt/python-tools/requirements.txt
 RUN python3 -m pip install --no-cache-dir -r /opt/python-tools/requirements.txt \
     && python_minor=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")') \
     && ln -sf /usr/local/bin/pycodestyle "/usr/local/bin/pycodestyle-${python_minor}"
-
-FROM node-runtime AS node-tools
-COPY package.json /opt/node-tools/package.json
-RUN cd /opt/node-tools \
-    && npm install --omit=dev \
-    && npm cache clean --force
 
 # Each CLI installs in its own stage and layer from its own pinned manifest,
 # so an update to one reuses the other's install.
@@ -188,22 +176,19 @@ COPY --from=powershell-upstream /usr/share/dotnet/dotnet /usr/share/dotnet/dotne
 COPY --from=powershell-upstream /usr/share/dotnet/host /usr/share/dotnet/host
 COPY --from=powershell-upstream /usr/share/dotnet/shared/Microsoft.NETCore.App /usr/share/dotnet/shared/Microsoft.NETCore.App
 COPY --from=powershell-upstream /usr/share/dotnet/LICENSE.txt /usr/share/dotnet/ThirdPartyNotices.txt /usr/share/dotnet/
-COPY --from=node-tools /opt/node-tools /opt/node-tools
 
 # Go in its own layer as well. The home is read-only and /tmp is noexec, so
 # GOPATH, GOCACHE and GOTMPDIR (where go test and go run execute builds) live
 # in the project's cache volume at /cache. The wrapper creates GOTMPDIR. GOTOOLCHAIN=local keeps go from
-# fetching other toolchains. gopls keeps its file cache there too.
+# fetching other toolchains.
 COPY --from=go-upstream /usr/local/go /usr/local/go
-COPY --from=gopls-build /out/gopls /usr/local/bin/gopls
 COPY --chmod=0755 image/sandbox-go /usr/local/libexec/sandbox/go
 RUN ln -s /usr/local/libexec/sandbox/go /usr/local/bin/go \
     && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 ENV GOPATH=/cache/go \
     GOCACHE=/cache/go/build-cache \
     GOTMPDIR=/cache/go/tmp \
-    GOTOOLCHAIN=local \
-    GOPLSCACHE=/cache/gopls
+    GOTOOLCHAIN=local
 
 COPY --chmod=0755 image/sandbox-pwsh /usr/local/libexec/sandbox/pwsh
 RUN ln -s /usr/local/libexec/sandbox/pwsh /usr/local/bin/pwsh
@@ -244,7 +229,7 @@ RUN cd /usr/local/share/sandbox \
 
 # Installed Go binaries come last on PATH, so they never shadow image tools.
 # The home is read-only, so interactive bash keeps its history in /tmp.
-ENV PATH="/opt/node-tools/node_modules/.bin:${PATH}:/cache/go/bin" \
+ENV PATH="${PATH}:/cache/go/bin" \
     SHELL=/bin/bash \
     HISTFILE=/tmp/.bash_history
 WORKDIR /workspace

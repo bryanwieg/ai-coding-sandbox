@@ -196,10 +196,6 @@ jobs:
               docker --version
               docker compose version
               docker buildx version
-              test "$(pyright --version)" = "pyright $(node -p "require(\"/opt/node-tools/package.json\").dependencies.pyright")"
-              command -v pyright-langserver
-              printf "x: int = 1\n" > /tmp/lsp_check.py
-              pyright /tmp/lsp_check.py
             '
 
       - name: Smoke test the agent image

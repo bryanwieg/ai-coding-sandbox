@@ -42,18 +42,13 @@ go install .
 test "$(command -v hello)" = /cache/go/bin/hello
 test "$(hello)" = 'hello 42'
 printf '%s\n' "$PATH" "$GOPATH"
-mkdir plain
-printf 'package plain\n\nfunc Broken() int { return "no" }\n' > plain/broken.go
-gopls check plain/broken.go
 """
 
 
-def test_go_builds_tests_installs_and_checks(agent_image):
+def test_go_builds_tests_and_installs(agent_image):
     result = in_container(agent_image, BUILD, CACHE)
     assert result.returncode == 0, result.stderr
-    path, gopath, *gopls = result.stdout.splitlines()
+    path, gopath = result.stdout.splitlines()
     # Installed binaries come after the image's tools on PATH.
     assert path.split(":")[-1] == f"{gopath}/bin"
     assert path.split(":").count(f"{gopath}/bin") == 1
-    # gopls checks a plain package (no cgo) of the module offline.
-    assert any("broken.go:3" in line for line in gopls), result.stdout

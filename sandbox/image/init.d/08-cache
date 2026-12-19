@@ -10,7 +10,7 @@ nothing else removes what agents leave in it. At each session start:
   "off" sets no cap), delete the remaining entries, least recently changed
   first.
 
-The image's own caches (go, gopls, vscode) are never deleted. An entry's
+The image's own caches (go, vscode) are never deleted. An entry's
 time is the newest change of anything inside it, so a virtual environment
 used but not changed ages out and is recreated when needed. Sessions of one
 project share the volume, so the cap can delete an entry another running
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 CACHE = Path("/cache")
-IMAGE_CACHES = {"go", "gopls", "vscode"}
+IMAGE_CACHES = {"go", "vscode"}
 MB = 1024 * 1024
 
 
@@ -131,7 +131,7 @@ def clean():
     if total > limit * MB:
         warn(
             f"/cache holds {-(-total // MB)} MB, over SANDBOX_CACHE_MAX_MB={limit}, "
-            "in the image's own caches (go, gopls, vscode); "
+            "in the image's own caches (go, vscode); "
             "`go clean -cache -modcache` empties Go's."
         )
 
