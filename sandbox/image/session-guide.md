@@ -69,7 +69,7 @@ last session ends.
   top-level entries in which nothing changed during the project's last
   `SANDBOX_SCRATCHPAD_DAYS` session days, then, while it holds more than
   `SANDBOX_CACHE_MAX_MB` (default 3072), the least recently changed ones;
-  `go`, `gopls` and `vscode` stay. Put each venv or tool in its own
+  `go` and `vscode` stay. Put each venv or tool in its own
   top-level folder and expect to recreate it. Everything else outside the
   agents' state volumes is read-only, including the home directory.
 - `.ai-scratchpad/` in the project is the agents' own working folder for
@@ -182,8 +182,6 @@ policy and SSH settings) can be committed to share them with the project.
   cgo. `GOPATH`, Go's caches
   and `GOTMPDIR` persist in `/cache/go`; `go install`ed binaries come last on
   `PATH`.
-- Language servers: gopls for Go (its cache is in `/cache/gopls`) and Pyright
-  for Python (`pyright`, `pyright-langserver`).
 - Also installed: PowerShell 7 (`pwsh`), Git with Git LFS, the GitHub CLI
   (`gh`), jq, ShellCheck, netcat, the OpenSSH client, zip and unzip. There
   is no make.
@@ -193,20 +191,6 @@ policy and SSH settings) can be committed to share them with the project.
   its server and extensions; do not modify them.
 - The default shell is `/bin/bash`, with its history in `/tmp`; the agent
   container's hostname is `sandbox`.
-- Claude has LSP code intelligence for Go and Python through gopls and
-  Pyright. In Go and Python code, navigate with it, for reading as much as
-  for editing, and load the LSP tool the first time a task touches Go or
-  Python:
-  - To learn what a file holds, list its symbols before reading it.
-  - To find a symbol by name, use workspace symbol search.
-  - To follow a call or a type, go to its definition; use hover for its
-    signature and docstring.
-  - To see what uses something, find its references or incoming calls. Do
-    this before changing a signature, renaming or removing.
-
-  Use text search for what the language server does not index: strings,
-  comments, configuration, shell and other languages. Pyright's first
-  answer in a session can be short; repeat the query once.
 
 ## Network
 
@@ -384,8 +368,7 @@ Defaults for any project; the project's own instructions override them.
   patterns, reuse them, and match the project's naming. Hand-roll only when
   nothing applies, and say why.
 - Use the most precise tool available. When a tool fails or
-  is missing (a language server that does not start, an MCP server error, a
-  command not found), tell the user what failed and its error before falling
+  is missing (an MCP server error, a command not found), tell the user what failed and its error before falling
   back; do not fall back silently. Also report, in your first reply of a
   session, each tool or server the session lists as failed to connect, with
   its error, even when the task does not need it.

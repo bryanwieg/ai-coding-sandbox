@@ -11,29 +11,6 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: weekly-maintenance
 
-  - package-ecosystem: npm
-    # Pyright, the Python language server in the image.
-    directory: /sandbox
-    schedule:
-      interval: daily
-      time: "09:00"
-      timezone: America/Los_Angeles
-    cooldown:
-      exclude:
-        - pyright
-
-  - package-ecosystem: gomod
-    # The module that pins gopls for the image. gopls follows Go, so it
-    # updates as fast as the golang image does.
-    directory: /sandbox/gopls
-    schedule:
-      interval: daily
-      time: "09:00"
-      timezone: America/Los_Angeles
-    cooldown:
-      exclude:
-        - golang.org/x/tools/gopls
-
   # Claude Code follows npm's stable tag through claude-stable.yml instead.
   - package-ecosystem: npm
     directory: /sandbox/codex
