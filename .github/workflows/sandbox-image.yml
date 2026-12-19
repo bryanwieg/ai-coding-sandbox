@@ -168,8 +168,8 @@ jobs:
             images+=(--image "$target=$ref")
             [ "$name" != agent ] || echo "AGENT_IMAGE=$ref" >> "$GITHUB_ENV"
           done <<< "$REFS"
-          python3 -m pip install --quiet --break-system-packages pytest pytest-timeout
-          python3 -m pytest sandbox/tests -m docker "${images[@]}" \
+          python3 -m pip install --quiet --break-system-packages pytest pytest-timeout pytest-xdist
+          python3 -m pytest sandbox/tests -m docker -n 4 --dist loadfile --durations=15 "${images[@]}" \
               --ignore=sandbox/tests/test_session_daemon.py \
               --ignore=sandbox/tests/test_session_forwarder.py
 

@@ -77,10 +77,9 @@ def path_groups(path):
         "host": (in_sandbox and path != "sandbox/README.md") or path == "install.sh",
         "lifecycle": path.startswith("sandbox/lifecycle/")
         or path == "sandbox/tests/test-lifecycle.sh",
-        "image": image or path.startswith("sandbox/tests/"),
-        "audit": image
-        or path == "sandbox/bin/audit-sandbox"
-        or path.startswith("sandbox/shell/"),
+        "image": image
+        or path.startswith(("sandbox/tests/", "sandbox/shell/")),
+        "audit": image or path == "sandbox/bin/audit-sandbox",
     }
     return {group for group, selected in rules.items() if selected}
 

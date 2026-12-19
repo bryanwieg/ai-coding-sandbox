@@ -14,6 +14,16 @@ def build():
     target_image("session-lifecycle", IMAGE)
 
 
+def status_fields(result):
+    """The key=value fields a finished `sandbox-lifecycle status` printed, or
+    None when it failed."""
+    if result.returncode != 0:
+        return None
+    return dict(
+        line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
+    )
+
+
 class Lifecycle:
     """A broker container NAME with the volume NAME-lifecycle, both labelled
     LABEL for the run's cleanup."""
@@ -61,12 +71,7 @@ class Lifecycle:
 
     def status(self):
         """The broker's status fields, or None when it does not answer."""
-        result = self.broker("status")
-        if result.returncode != 0:
-            return None
-        return dict(
-            line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
-        )
+        return status_fields(self.broker("status"))
 
     def field(self, key):
         return (self.status() or {}).get(key)

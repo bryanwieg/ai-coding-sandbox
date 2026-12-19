@@ -5,8 +5,8 @@
 # inside: identity and capabilities, read-only mounts, egress only through the
 # proxy's allowlist, the session daemon's isolation, its opt-in direct egress
 # (containers route out directly while the agent still cannot), project bind
-# mounts and a published port reaching the host, lifecycle socket isolation,
-# broker restart, explicit stop and shutdown after the last session. Runs locally; GitHub's runners cannot
+# mounts and a published port reaching the host, lifecycle socket isolation
+# and shutdown after the last session. Runs locally; GitHub's runners cannot
 # start the daemon, so CI passes --no-docker, which audits sessions without
 # the docker and publish profiles, and --no-build, which audits the images
 # already tagged with compose.dev.yaml's names instead of building them. Run
@@ -85,6 +85,14 @@ printf 'reference only\n' > "$reference/README"
 printf '\n\n' | SANDBOX_INIT_DIR=$project HOST_PWD=$project \
     "$root_dir/image/sandbox-init-config" --reference "$reference" >/dev/null
 cd "$project"
+if [ "$audit_build" = false ]; then
+    # The host launcher always passes --build, which would rebuild the dev
+    # overlay's images from the checkout. Keep the overlay's image names and
+    # drop its builds.
+    docker compose --env-file .sandbox/env --profile '*' config --format json |
+        jq '{services: (.services | map_values({image, pull_policy: "never"}))}' > "$audit_dir/images.yaml"
+    COMPOSE_FILE="$root_dir/compose.session.yaml,$audit_dir/images.yaml,$audit_dir/volumes.yaml"
+fi
 cat > .sandbox/agent.env <<'EOF'
 SANDBOX_AUDIT_TOKEN=literal-$TOKEN-${UNSET_TOKEN}-#suffix
 HTTPS_PROXY=http://invalid.example
@@ -235,235 +243,6 @@ for agent in claude codex; do
 done
 unset SANDBOX_REFERENCE
 
-for action in restart stop; do
-    session claude 'exec sleep 60' > "$audit_dir/$action.log" 2>&1 &
-    session_pid=$!
-    deadline=$(($(date +%s) + 300))
-    until docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status 2>/dev/null |
-        grep -Fxq 'agents=claude'; do
-        if ! kill -0 "$session_pid" 2>/dev/null || [ "$(date +%s)" -ge "$deadline" ]; then
-            fail "no running agent for the broker $action check: $(cat "$audit_dir/$action.log")"
-            exit 1
-        fi
-        sleep 1
-    done
-
-    if [ "$action" = restart ]; then
-        docker compose --env-file .sandbox/env restart --no-deps lifecycle
-        sleep 10
-        if kill -0 "$session_pid" 2>/dev/null &&
-            docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status | grep -Fxq 'agents=claude' &&
-            wait "$session_pid"; then
-            pass 'broker restart keeps sessions'
-        else
-            fail "broker restart interrupted the session or it did not rejoin: $(cat "$audit_dir/$action.log")"
-            exit 1
-        fi
-    else
-        deadline=$(($(date +%s) + 30))
-        docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle stop
-        while :; do
-            running=$(docker compose --env-file .sandbox/env --profile '*' ps -a -q --status running)
-            if [ -z "$running" ] && ! kill -0 "$session_pid" 2>/dev/null; then
-                break
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-                fail 'sandbox-stop did not drain the running session and services within 30s'
-                exit 1
-            fi
-            sleep 1
-        done
-        wait "$session_pid" || :
-        pass 'sandbox-stop drains running sessions'
-    fi
-done
-
-host_functions=$root_dir/shell/sandbox.sh
-project_filter=label=com.docker.compose.project=$project_name
-
-# Keep the admitting status for the caller, and wait for its fixture if needed.
-wait_for_agent() {
-    deadline=$(($(date +%s) + 300))
-    while :; do
-        if ! kill -0 "$launcher" 2>/dev/null; then
-            fail "launcher exited before the agent was ready ($log): $(cat "$log")"
-            exit 1
-        fi
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-            kill -KILL "$launcher" 2>/dev/null || :
-            wait "$launcher" 2>/dev/null || :
-            fail "timed out waiting for the agent ($log): $(cat "$log")"
-            exit 1
-        fi
-        status=$(docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status 2>/dev/null) || status=
-        if printf '%s\n' "$status" | grep -Fxq 'agents=claude' && "$@"; then
-            return
-        fi
-        sleep 1
-    done
-}
-
-stop_audit_group() {
-    bash -c '. "$1" && sandbox-stop' bash "$host_functions"
-    running=$(docker ps -q --filter "$project_filter")
-    if [ -n "$running" ]; then
-        fail "sandbox-stop left containers running: $running"
-        exit 1
-    fi
-}
-
-log=$audit_dir/host-stop.log
-# wait is interruptible, so the shell handles TERM while sleep runs.
-session claude 'trap "touch host-stop-term; exit 0" TERM; touch host-stop-ready; sleep 60 & wait' > "$log" 2>&1 &
-launcher=$!
-wait_for_agent test -e host-stop-ready
-one_off=$(docker compose --env-file .sandbox/env run -d --pull never claude true)
-if [ "$(timeout 30 docker wait "$one_off")" != 0 ]; then
-    fail 'the disposable one-off did not finish successfully'
-    exit 1
-fi
-if ! bash -c '. "$1" && sandbox-status' bash "$host_functions" | grep -Fxq 'agents=claude'; then
-    fail 'host sandbox-status did not list the session'
-    exit 1
-fi
-pass 'host sandbox-status lists the session'
-if ! timeout 40 bash -c '. "$1" && sandbox-stop' bash "$host_functions"; then
-    fail 'host sandbox-stop did not finish successfully within 40s'
-    exit 1
-fi
-containers=$(docker ps -aq --filter "$project_filter")
-if [ -n "$containers" ] || [ ! -e host-stop-term ]; then
-    fail "host sandbox-stop left containers ($containers) or the agent missed TERM"
-    exit 1
-fi
-wait "$launcher" || :
-pass 'host sandbox-stop ends and removes the group'
-
-watcher_container_running() {
-    orphan=$(docker ps -q --filter "$project_filter" --filter label=ai-coding-sandbox.client) || exit 1
-    [ -n "$orphan" ]
-}
-
-log=$audit_dir/watcher.log
-bash -c '. "$1" && sandbox claude sleep 300' bash "$host_functions" </dev/null > "$log" 2>&1 &
-launcher=$!
-wait_for_agent watcher_container_running
-deadline=$(($(date +%s) + 30))
-kill -KILL "$launcher"
-wait "$launcher" 2>/dev/null || :
-while :; do
-    left=$(docker ps -aq --filter "$project_filter" --filter "id=$orphan")
-    if [ -z "$left" ] && [ "$(date +%s)" -le "$deadline" ]; then break; fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-        fail "host watcher left orphaned container $orphan: $(cat "$log")"
-        exit 1
-    fi
-    sleep 1
-done
-stop_audit_group
-pass 'host watcher stops an orphaned launch'
-
-log=$audit_dir/startup-window.log
-docker compose --env-file .sandbox/env up -d --pull never lifecycle egress-proxy
-broker_id=$(docker compose --env-file .sandbox/env ps -q lifecycle)
-started_at=$(docker inspect -f '{{.State.StartedAt}}' "$broker_id")
-started=$(date -d "$started_at" +%s)
-for offset in 10 100; do
-    delay=$((started + offset - $(date +%s)))
-    if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
-    status=$(docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status)
-    remaining=$(printf '%s\n' "$status" | sed -n 's/^remaining=//p')
-    if [ "$offset" = 10 ]; then
-        if ! printf '%s\n' "$status" | grep -Fxq 'services=egress-proxy'; then
-            fail "the proxy did not join the starting broker: $status"
-            exit 1
-        fi
-        early_remaining=$remaining
-    fi
-done
-if ! [ "$remaining" -lt "$early_remaining" ]; then
-    fail "startup window did not decrease: $early_remaining then $remaining"
-    exit 1
-fi
-before_restart=$remaining
-docker compose --env-file .sandbox/env restart --no-deps egress-proxy
-deadline=$(($(date +%s) + 10))
-while :; do
-    status=$(docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status)
-    remaining=$(printf '%s\n' "$status" | sed -n 's/^remaining=//p')
-    if printf '%s\n' "$status" | grep -Fxq 'services=egress-proxy' &&
-        [ "$remaining" -ge 110 ] && [ "$remaining" -gt "$before_restart" ]; then
-        break
-    fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-        fail "proxy rejoin did not reset the startup window (before restart: $before_restart): $status"
-        exit 1
-    fi
-    sleep 1
-done
-delay=$((started + 130 - $(date +%s)))
-if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
-if [ "$(docker compose --env-file .sandbox/env ps -q lifecycle)" != "$broker_id" ] ||
-    [ "$(docker inspect -f '{{.State.StartedAt}}' "$broker_id")" != "$started_at" ] ||
-    ! docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status | grep -Fxq 'state=starting'; then
-    fail 'the original broker did not stay in starting past its first startup window'
-    exit 1
-fi
-session claude '
-    for _ in $(seq 300); do
-        [ -e startup-window-admitted ] && exit 0
-        sleep 1
-    done
-    echo "timed out waiting for startup-window-admitted" >&2
-    exit 1
-' > "$log" 2>&1 &
-launcher=$!
-wait_for_agent true
-touch startup-window-admitted
-if ! wait "$launcher" ||
-    [ "$(docker compose --env-file .sandbox/env ps -a -q lifecycle)" != "$broker_id" ] ||
-    [ "$(docker inspect -f '{{.State.StartedAt}}' "$broker_id")" != "$started_at" ]; then
-    fail "the original broker did not admit the session: $(cat "$log")"
-    exit 1
-fi
-stop_audit_group
-pass 'a helper join extends the startup window'
-
-log=$audit_dir/recreation.log
-session claude 'exec sleep 60' > "$log" 2>&1 &
-launcher=$!
-wait_for_agent true
-broker_id=$(docker compose --env-file .sandbox/env ps -q lifecycle)
-agent_id=$(docker ps -q --filter "$project_filter" --filter label=com.docker.compose.service=claude)
-services=$(printf '%s\n' "$status" | sed -n 's/^services=//p')
-if [ -z "$broker_id" ] || [ -z "$agent_id" ] || [ -z "$services" ]; then
-    fail "missing broker, agent or services before recreation: $status"
-    exit 1
-fi
-deadline=$(($(date +%s) + 30))
-docker compose --env-file .sandbox/env up -d --no-deps --force-recreate --pull never lifecycle
-while [ "$(date +%s)" -lt "$deadline" ]; do
-    new_id=$(docker compose --env-file .sandbox/env ps -q lifecycle)
-    status=$(docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status 2>/dev/null) || status=
-    if [ -n "$new_id" ] && [ "$new_id" != "$broker_id" ] &&
-        printf '%s\n' "$status" | grep -Fxq 'agents=claude' &&
-        [ "$(docker inspect -f '{{.State.Running}}' "$agent_id")" = true ]; then
-        joined=$(printf '%s\n' "$status" | sed -n 's/^services=//p')
-        all_joined=true
-        for service in $services; do
-            case " $joined " in *" $service "*) ;; *) all_joined=false ;; esac
-        done
-        if "$all_joined"; then break; fi
-    fi
-    sleep 1
-done
-if [ "$(date +%s)" -ge "$deadline" ] || ! wait "$launcher"; then
-    fail "broker recreation interrupted the session or its services: $status; $(cat "$log")"
-    exit 1
-fi
-stop_audit_group
-pass 'broker recreation keeps sessions'
-
 if [ "$audit_docker" = true ]; then
     # The daemon is rootless, needs the client certificate, maps inner root to
     # the user, sees only the project, offers containers its socket at the
@@ -579,28 +358,25 @@ if [ "$audit_docker" = true ]; then
             fail "direct egress: $expected"
         fi
     done
-else
-    # Exercise normal last-agent departure after the explicit stop above.
-    session claude ':'
-fi
 
-# Allow for the broker's 2s idle window and the daemon's 22s shutdown grace.
-deadline=$(($(date +%s) + 60))
-while :; do
-    # shellcheck disable=SC2086
-    running=$(docker compose --env-file .sandbox/env ps -q --status running $session_services)
-    [ -n "$running" ] || break
-    [ "$(date +%s)" -lt "$deadline" ] || break
-    sleep 1
-done
-running=$(docker compose --env-file .sandbox/env --profile '*' ps -a -q --status running)
-if [ -z "$running" ]; then
-    pass "the group stops after the last session: $session_services"
-else
-    fail "containers kept running after the last session: $running"
-    docker compose --env-file .sandbox/env ps --all >&2
-    # shellcheck disable=SC2086
-    docker compose --env-file .sandbox/env logs --tail 20 $session_services >&2
+    # Allow for the broker's 2s idle window and the daemon's 22s shutdown grace.
+    deadline=$(($(date +%s) + 60))
+    while :; do
+        # shellcheck disable=SC2086
+        running=$(docker compose --env-file .sandbox/env ps -q --status running $session_services)
+        [ -n "$running" ] || break
+        [ "$(date +%s)" -lt "$deadline" ] || break
+        sleep 1
+    done
+    running=$(docker compose --env-file .sandbox/env --profile '*' ps -a -q --status running)
+    if [ -z "$running" ]; then
+        pass "the group stops after the last session: $session_services"
+    else
+        fail "containers kept running after the last session: $running"
+        docker compose --env-file .sandbox/env ps --all >&2
+        # shellcheck disable=SC2086
+        docker compose --env-file .sandbox/env logs --tail 20 $session_services >&2
+    fi
 fi
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed." >&2; exit 1; }

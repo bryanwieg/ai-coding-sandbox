@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,15 +24,40 @@ type brokerConfig struct {
 	drain   time.Duration
 }
 
-func defaultBrokerConfig() brokerConfig {
+const startupVariable = "SANDBOX_LIFECYCLE_STARTUP_SECONDS"
+
+func defaultBrokerConfig() (brokerConfig, error) {
+	startup, err := startupFromEnv()
 	return brokerConfig{
 		dir:     brokerDir,
 		control: controlSocket,
-		startup: startupWindow,
+		startup: startup,
 		idle:    idleWindow,
 		margin:  joinMargin,
 		drain:   drainLimit,
+	}, err
+}
+
+// startupFromEnv lets tests shorten the startup window; the released Compose
+// file never sets the variable (check-sandbox enforces it).
+func startupFromEnv() (time.Duration, error) {
+	value := os.Getenv(startupVariable)
+	if value == "" {
+		return startupWindow, nil
 	}
+	seconds, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || seconds < 5 || seconds > 600 {
+		return 0, fmt.Errorf("%s must be a whole number of seconds from 5 to 600, got %q", startupVariable, value)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+func serveFromEnv(ctx context.Context) error {
+	cfg, err := defaultBrokerConfig()
+	if err != nil {
+		return err
+	}
+	return serve(ctx, cfg)
 }
 
 type subscription struct {

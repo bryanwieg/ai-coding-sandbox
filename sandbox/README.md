@@ -148,6 +148,13 @@ containers stay connected to the broker while their commands run.
 
 - `starting` waits up to 120 seconds for the first agent. Each join on the
   services socket renews that window while the broker is in this state.
+  Tests shorten the window with `SANDBOX_LIFECYCLE_STARTUP_SECONDS`, whole
+  seconds from 5 to 600; unset or empty means 120, and any other value makes
+  the broker exit 1 before it listens. Only a test's Compose overlay sets it:
+  `check-sandbox` fails when `compose.session.yaml` sets it on the
+  `lifecycle` service. The variable lives in the lifecycle container's
+  environment, which only the Compose configuration sets, so an agent cannot
+  change a session's window.
 - `active` lasts as long as at least one agent is connected, even when the
   agent is waiting for input.
 - `idle` begins when the last agent disconnects. `sandbox` waits a few
@@ -180,7 +187,7 @@ container.
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Startup without an agent | 120 s | broker |
+| Startup without an agent (tests only: `SANDBOX_LIFECYCLE_STARTUP_SECONDS`, 5 to 600 s; `check-sandbox` rejects it in `compose.session.yaml`) | 120 s | broker |
 | Idle after the last agent | 2 s | broker |
 | Join margin (`starting` is not joinable below it) | 5 s | broker |
 | Drain limit | 25 s | broker |
@@ -985,8 +992,8 @@ paths to the test groups to run:
 | `static` | `check-sandbox` | `sandbox/`, `install.sh` |
 | `host` | `pytest -m 'not docker'` | the same, except `sandbox/README.md` |
 | `lifecycle` | `tests/test-lifecycle.sh` | `sandbox/lifecycle/`, that script |
-| `image` | the Docker tests, the agent image checks | image inputs, the Compose files, `sandbox/tests/` |
-| `audit` | `audit-sandbox --no-docker --no-build` | image inputs, the Compose files, `bin/audit-sandbox`, `sandbox/shell/` |
+| `image` | the Docker tests, the agent image checks | image inputs, the Compose files, `sandbox/tests/`, `sandbox/shell/` |
+| `audit` | `audit-sandbox --no-docker --no-build` | image inputs, the Compose files, `bin/audit-sandbox` |
 
 Any change under `.github/workflows/`, to `bin/ci-plan` or to `bin/ci_merge.py`
 selects every group.
@@ -1008,6 +1015,13 @@ already has a candidate for the hash (a tests-only change, a rebase that
 changed no input, a later push), the job builds nothing and only resolves the
 existing digests. The image tests and the audit then run on those digests and
 build no released target.
+
+The image job installs `pytest-xdist` and runs the Docker tests on 4
+workers, one test file per worker (`-n 4 --dist loadfile`). The lifecycle
+checks run there, in `tests/test_lifecycle_host.py`,
+`tests/test_lifecycle_broker.py` and `tests/test_lifecycle_startup.py`; the
+group-stop test covers `lifecycle` and `egress-proxy`. The audit job keeps the
+per-agent session checks and the reference variants.
 
 The session daemon and forwarder tests and the audit's Docker part stay
 local-only; see [Develop the sandbox](#develop-the-sandbox).
@@ -1164,8 +1178,9 @@ python3 -m pytest sandbox/tests -m 'not docker'      # the host tests
 python3 -m pytest sandbox/tests/test_session_init.py # a test module that uses Docker
 ```
 
-The tests need pytest and pytest-timeout; the agent image has both. Tests
-that drive Docker carry the `docker` marker.
+The tests need pytest and pytest-timeout; the agent image has both. CI also
+installs pytest-xdist to run the Docker tests on 4 workers. Tests that drive
+Docker carry the `docker` marker.
 
 In a sandbox session the session daemon is rootless, so containers see your
 files as root's. Tests that check file owners skip those checks there and say
@@ -1185,9 +1200,11 @@ inside: identity, capabilities, read-only paths, `/tmp` reset, state
 persistence, egress only through the allowlist, the daemon's isolation (TLS,
 user mapping, only the project visible, its socket for containers, no direct
 route, HTTPS proxy only), bind mounts, a published port reaching the host,
-refused privileged containers, lifecycle socket isolation, session survival
-across a broker restart, and group shutdown after the last session or an
-explicit stop.
+refused privileged containers, lifecycle socket isolation, and, in the
+daemon part, group shutdown after the last session. The other lifecycle
+checks (status, stop, the watcher, broker restart and recreation, the drain
+and a service's join in the startup window) are Docker tests in
+`tests/test_lifecycle_*.py`.
 
 ```sh
 sandbox/bin/audit-sandbox
@@ -1196,8 +1213,9 @@ sandbox/bin/audit-sandbox --no-docker   # without the daemon and forwarder
 
 The unprivileged rootless daemon does not start on GitHub's Ubuntu runners,
 so CI runs `audit-sandbox --no-docker --no-build` (the audit of the candidate
-images, tagged with the development image names) and skips
-`tests/test_session_daemon.py` and `tests/test_session_forwarder.py`. Run
+images, tagged with the development image names), which leaves out the
+audit's group-stop check, and skips `tests/test_session_daemon.py` and
+`tests/test_session_forwarder.py`. Run
 those and the full audit locally after changing the daemon, the forwarder, the
 Docker client hook or the Compose file.
 
@@ -1205,7 +1223,8 @@ The Docker tests build the images from the checkout unless given a prebuilt one:
 `pytest --image [TARGET=]REF` uses REF for the Dockerfile `TARGET` (`agent`
 without one) and may repeat, as the branch workflow does with its candidate
 digests. `audit-sandbox --no-build` audits the images already tagged with the
-development names instead of building them.
+development names instead of building them, and leaves the development
+overlay's builds out so that the host launcher's `--build` rebuilds nothing.
 
 `bin/ci-plan` holds the logic the workflows run, so each part can be checked
 locally (it needs a git checkout with `origin/main`):

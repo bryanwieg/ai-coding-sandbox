@@ -4,4 +4,4 @@
 line-length = 88
 
 [lint.isort]
-known-first-party = ["conftest", "lifecycle", "session_daemon"]
+known-first-party = ["conftest", "lifecycle", "session_daemon", "session_group"]

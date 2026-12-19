@@ -19,7 +19,7 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		case "serve":
 			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 			defer cancel()
-			if err := serve(ctx, defaultBrokerConfig()); err != nil {
+			if err := serveFromEnv(ctx); err != nil {
 				fmt.Fprintln(stderr, "sandbox-lifecycle:", err)
 				return 1
 			}

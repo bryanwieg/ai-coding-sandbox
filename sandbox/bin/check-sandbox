@@ -75,6 +75,8 @@ printf '%s\n' "$rendered_session" | jq -e --arg reference "$check_dir" --arg oth
     (.volumes.lifecycle.name == "sandbox-check_lifecycle") and
     ($other_volume == "sandbox-check-other_lifecycle") and
     ($broker.user == "13:13") and ($broker.restart == "on-failure") and
+    # The startup variable is a test setting; released sessions keep 120 s.
+    (($broker.environment // {}) | has("SANDBOX_LIFECYCLE_STARTUP_SECONDS") | not) and
     (($broker.depends_on // {} | length) == 0) and
     ($broker.healthcheck.test == ["CMD", "/usr/local/bin/sandbox-lifecycle", "ready"]) and
     (($broker.volumes | length) == 1) and
