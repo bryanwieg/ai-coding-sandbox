@@ -4,6 +4,9 @@
 # Marketplaces are cloned from GitHub through the egress proxy; the manifest
 # checksum is recorded only after every entry succeeds. Its remove entries
 # uninstall what an earlier manifest installed.
+# Adding a plugin from OpenAI's remote marketplace makes Codex download that
+# marketplace's whole catalog, which takes minutes, so one that is already
+# installed is skipped: Codex updates those itself, in the background.
 set -eu
 
 plugin_manifest=/usr/local/share/codex/plugins.txt
@@ -66,6 +69,14 @@ while IFS= read -r entry; do
                 echo "Invalid Codex plugin selector: $entry" >&2
                 exit 1
             fi
+            case "$entry" in
+                *@openai-curated-remote)
+                    if [ -n "$(ls -A "$state_dir/plugins/cache/openai-curated-remote/${entry%@*}" 2>/dev/null)" ]; then
+                        continue
+                    fi
+                    echo "Installing Codex plugin $entry; the first install can take a few minutes..." >&2
+                    ;;
+            esac
             if ! codex plugin add "$entry"; then
                 echo "Unable to install Codex plugin: $entry" >&2
                 failed=true
