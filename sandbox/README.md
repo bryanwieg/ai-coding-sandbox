@@ -829,8 +829,6 @@ stays quiet. Both
 manifests can name GitHub-hosted marketplaces (`marketplace owner/repo`),
 cloned through the GitHub entries. Plugins that need the npm registry cannot
 install.
-Claude's `gopls-lsp` and `pyright-lsp` plugins give it LSP code intelligence
-for Go and Python through the image's gopls and Pyright language servers.
 Both agents include the user's own plugins from
 `bryanwieg/ai-coding-plugins`. A plugin dropped from a manifest stays installed
 in the state volume; a `remove <plugin>@<marketplace>` or
