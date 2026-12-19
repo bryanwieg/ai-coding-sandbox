@@ -1,6 +1,7 @@
 """ci-plan: the path map, the image input hash and the cleanup selection."""
 
 import json
+import os
 import subprocess
 
 import pytest
@@ -68,25 +69,69 @@ def test_image_hash_follows_image_inputs_only(tmp_path):
     assert bake not in (first, dockerfile)
 
 
+def digest(number):
+    return f"sha256:{number:064x}"
+
+
 def version(version_id, tags, updated="2020-01-01T00:00:00Z"):
-    return {"id": version_id, "updated_at": updated, "metadata": {"container": {"tags": tags}}}
+    return {
+        "id": version_id, "name": digest(version_id) if type(version_id) is int else "",
+        "updated_at": updated, "metadata": {"container": {"tags": tags}},
+    }
 
 
-def test_stale_candidates_selects_only_old_candidate_only_versions():
-    keep = "b" * 40
+def stale_versions(folder, versions, children, *args):
+    """Runs stale-versions with a docker that serves each kept index's children."""
+    manifests = {f"image@{digest(parent)}": {"manifests": [{"digest": digest(c)} for c in kids]}
+                 for parent, kids in children.items()}
+    (folder / "manifests.json").write_text(json.dumps(manifests))
+    docker = folder / "docker"
+    docker.write_text(
+        "#!/usr/bin/env python3\nimport json, pathlib, sys\n"
+        "manifests = json.loads((pathlib.Path(__file__).parent / 'manifests.json').read_text())\n"
+        "assert sys.argv[1:5] == ['buildx', 'imagetools', 'inspect', '--raw']\n"
+        "print(json.dumps(manifests[sys.argv[5]]))\n"
+    )
+    docker.chmod(0o755)
+    env = {**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"}
+    return run([PLAN, "stale-versions", "image", *args], input=json.dumps(versions), env=env)
+
+
+def test_stale_versions_keeps_what_current_images_need(exec_tmp):
+    keep, other, new = "b" * 40, "a" * 40, "2999-01-01T00:00:00Z"
     versions = [
-        version(1, ["candidate-" + "a" * 40 + "-init"]),
-        version(2, ["candidate-" + "a" * 40 + "-init", "claude-latest"]),
-        version(3, ["candidate-" + keep + "-agent"]),
-        version(4, ["candidate-" + "a" * 40 + "-init"], updated="2999-01-01T00:00:00Z"),
-        version(5, []),
-        version(6, ["candidate-x"], updated="2020-01-01T00:00:00"),
-        version(True, ["candidate-x"]),
-        version("7", ["candidate-x"]),
-        version(8, ["candidate-x"]),
+        version(1, ["agent-latest", "agent-2020.01.01", f"candidate-{other}-agent"]),
+        version(2, []),  # listed by 1
+        version(3, [f"sha256-{1:064x}"]),  # the attestation of 1
+        version(4, []),  # listed by 3
+        version(5, ["buildcache-agent"]),
+        version(6, [f"candidate-{keep}-proxy"]),
+        version(7, ["init-latest", "tools-latest"]),
+        version(8, [f"candidate-{other}-proxy"], updated=new),
+        version(9, [], updated=new),
+        # Stale: listed oldest first after the tagged ones.
+        version(10, [], updated="2020-01-03T00:00:00Z"),
+        version(11, [], updated="2020-01-02T00:00:00Z"),
+        version(12, ["agent-2020.01.01", f"candidate-{other}-agent"], updated="2020-01-05T00:00:00Z"),
+        version(13, ["latest", "claude-latest", "buildcache-claude", "sha-" + other], updated="2020-01-04T00:00:00Z"),
+        version(14, [f"sha256-{12:064x}"], updated="2020-01-06T00:00:00Z"),
+        # Malformed: never selected.
+        version(15, ["agent-1"], updated="2020-01-01T00:00:00"),
+        version(True, ["agent-1"]),
+        version("16", ["agent-1"]),
+        {"id": 17, "name": "agent", "updated_at": "2020-01-01T00:00:00Z", "metadata": {"container": {"tags": []}}},
     ]
-    out = plan("stale-candidates", "--keep", keep, stdin=json.dumps(versions))
-    assert out == ["1", "8"]
+    children = {1: [2], 3: [4], 5: [], 6: [], 7: [], 8: []}
+    result = stale_versions(exec_tmp, versions, children, "--keep", keep)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["13", "12", "14", "11", "10"]
+
+
+def test_stale_versions_selects_nothing_when_a_kept_manifest_is_unreadable(exec_tmp):
+    versions = [version(1, ["agent-latest"]), version(2, [])]
+    result = stale_versions(exec_tmp, versions, {})
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "cannot read the manifest of image@" in result.stderr
 
 
 def test_needs_rebase_exit_status_tells_rebase_from_error(tmp_path):
