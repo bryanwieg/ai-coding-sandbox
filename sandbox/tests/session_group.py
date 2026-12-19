@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from conftest import AGENT_IMAGE, SANDBOX, docker, run, target_image
+from lifecycle import status_fields
 
 LAUNCHER = SANDBOX / "shell" / "sandbox.sh"
 STARTUP_VARIABLE = "SANDBOX_LIFECYCLE_STARTUP_SECONDS"
@@ -119,11 +120,8 @@ class SessionGroup:
 
     def status(self):
         """The broker's status fields, or None when it does not answer."""
-        result = self.compose("exec", "-T", "lifecycle", "sandbox-lifecycle", "status")
-        if result.returncode != 0:
-            return None
-        return dict(
-            line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
+        return status_fields(
+            self.compose("exec", "-T", "lifecycle", "sandbox-lifecycle", "status")
         )
 
     def agent_joined(self):
