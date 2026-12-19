@@ -813,7 +813,10 @@ after a manifest changes, its agent installs each plugin through its marketplace
 command and records the manifest's checksum in the state volume. Later starts
 update Claude's marketplaces and plugins to their latest versions, which apply
 from that session on, and a failed update keeps the installed version; Codex's
-later starts do no plugin work. Codex installs plugins only once it is signed in, and
+later starts do no plugin work. An installed plugin from OpenAI's remote
+marketplace is not added again after a manifest change, because that downloads
+the marketplace's whole catalog, which takes minutes; Codex updates those
+itself. Codex installs plugins only once it is signed in, and
 Claude, in Codex sessions, likewise; until then the other agent's setup
 stays quiet. Both
 manifests can name GitHub-hosted marketplaces (`marketplace owner/repo`),

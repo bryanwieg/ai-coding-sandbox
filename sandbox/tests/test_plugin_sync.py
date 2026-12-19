@@ -131,6 +131,28 @@ def test_codex_skips_unchanged_manifest(sync, tmp_path):
     assert calls == []
 
 
+def test_codex_skips_installed_remote_plugins(sync, exec_tmp, tmp_path):
+    """Adding one downloads the marketplace's whole catalog, for minutes."""
+    (exec_tmp / "plugins.txt").write_text(
+        "here@openai-curated-remote\n"
+        "emptied@openai-curated-remote\n"
+        "absent@openai-curated-remote\n"
+        "here@market\n"
+    )
+    state = signed_in(tmp_path / "codex", "codex")
+    cache = state / "plugins" / "cache"
+    (cache / "openai-curated-remote" / "here" / "1.0.0").mkdir(parents=True)
+    (cache / "openai-curated-remote" / "emptied").mkdir()
+    (cache / "market" / "here" / "1.0.0").mkdir(parents=True)
+    _, calls = sync("codex", state)
+    assert calls == [
+        "plugin add emptied@openai-curated-remote",
+        "plugin add absent@openai-curated-remote",
+        "plugin add here@market",
+    ]
+    assert (state / "plugins.manifest.sha256").stat().st_size > 0
+
+
 @pytest.mark.parametrize(("agent", "other"), [("claude", "codex"), ("codex", "claude")])
 def test_waits_quietly_in_other_agents_session(sync, tmp_path, agent, other):
     state = tmp_path / agent
