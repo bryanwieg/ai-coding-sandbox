@@ -155,10 +155,11 @@ services:
       - {type: volume, source: lifecycle, target: /run/sandbox-lifecycle}
     healthcheck:
       test: ["CMD", "/usr/local/bin/sandbox-lifecycle", "ready"]
+      # No start_period: with one, Docker before 29 waits its 5 s default
+      # start interval for the first probe, which delays every group start.
       interval: 1s
       timeout: 2s
       retries: 10
-      start_period: 1s
 
   # Both agents share one image and mount both state volumes, so either can
   # run the other (for example, Claude handing a build to Codex) with its
@@ -245,10 +246,10 @@ services:
       - "3128"
     healthcheck:
       test: ["CMD-SHELL", "squid -k parse -f /tmp/squid.conf >/dev/null 2>&1 && test -r /tmp/squid.pid && kill -0 \"$(cat /tmp/squid.pid)\""]
+      # No start_period, as for the broker.
       interval: 2s
       timeout: 2s
       retries: 15
-      start_period: 2s
     networks:
       - session-internal
       - session-uplink

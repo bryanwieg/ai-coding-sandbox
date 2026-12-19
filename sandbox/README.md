@@ -1209,7 +1209,8 @@ The Docker tests build the images from the checkout unless given a prebuilt one:
 `pytest --image [TARGET=]REF` uses REF for the Dockerfile `TARGET` (`agent`
 without one) and may repeat, as the branch workflow does with its candidate
 digests. `audit-sandbox --no-build` audits the images already tagged with the
-development names instead of building them.
+development names instead of building them, and leaves the development
+overlay's builds out so that the host launcher's `--build` rebuilds nothing.
 
 `bin/ci-plan` holds the logic the workflows run, so each part can be checked
 locally (it needs a git checkout with `origin/main`):

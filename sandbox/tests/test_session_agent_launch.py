@@ -265,14 +265,21 @@ def test_codex_sends_the_rules_and_runs_untrusted_hooks(agent_image, exec_tmp):
 
 def codex_sandbox(image, folder, user_config, *options):
     """The sandbox codex exec reports, with or without a user config that
-    sets read-only; codex exec reports it before calling the model, offline."""
+    sets read-only; codex exec reports it before calling the model, offline,
+    then retries the model until it is killed, so the script stops it as soon
+    as the line is there."""
     seed = folder / "codex-user"
     seed.mkdir(exist_ok=True)
     (seed / "config.toml").write_text('sandbox_mode = "read-only"\n')
     script = """mkdir -p /tmp/codex
     [ "$USER_CONFIG" = no ] || cp /seed/config.toml /tmp/codex/
-    CODEX_HOME=/tmp/codex timeout 30 codex exec --skip-git-repo-check "$@" hello </dev/null 2>&1 |
-        sed -n "s/^sandbox: \\([a-z-]*\\).*/\\1/p" | head -n 1"""
+    CODEX_HOME=/tmp/codex codex exec --skip-git-repo-check "$@" hello </dev/null >/tmp/codex.out 2>&1 &
+    for _ in $(seq 300); do
+        if grep -q "^sandbox: " /tmp/codex.out || ! kill -0 $! 2>/dev/null; then break; fi
+        sleep 0.1
+    done
+    kill $! 2>/dev/null || :
+    sed -n "s/^sandbox: \\([a-z-]*\\).*/\\1/p" /tmp/codex.out | head -n 1"""
     return docker(
         "run --rm --network none --read-only --tmpfs /tmp:mode=1777 --user {user} -w /tmp -v {seed}:/seed:ro"
         " -e USER_CONFIG={user_config} --entrypoint sh {image} -c {script} sh {options}",

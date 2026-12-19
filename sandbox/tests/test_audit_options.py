@@ -20,10 +20,15 @@ def test_audit_builds_images_only_without_no_build(exec_tmp, options, builds):
     write_stub(root / "image", "sandbox-init-config", 'mkdir -p "$SANDBOX_INIT_DIR/.sandbox"')
     (exec_tmp / "stubs").mkdir()
     log = exec_tmp / "docker.log"
-    write_stub(exec_tmp / "stubs", "docker", f'echo "$*" >> {log}')
+    write_stub(exec_tmp / "stubs", "docker", f'echo "[$COMPOSE_FILE] $*" >> {log}')
     run(
         [str(audit), "--no-docker", *options],
         env={"PATH": f"{exec_tmp / 'stubs'}:{os.environ['PATH']}", "HOME": str(exec_tmp)},
     )
     calls = log.read_text().splitlines()
     assert any(" build --quiet " in f" {call} " for call in calls) is builds
+    # The host launcher always passes --build, so without builds the sessions
+    # must not load the overlay that defines them.
+    sessions = [call for call in calls if " run --pull never " in call]
+    assert sessions
+    assert all(("compose.dev.yaml" in call) is builds for call in sessions)

@@ -85,6 +85,14 @@ printf 'reference only\n' > "$reference/README"
 printf '\n\n' | SANDBOX_INIT_DIR=$project HOST_PWD=$project \
     "$root_dir/image/sandbox-init-config" --reference "$reference" >/dev/null
 cd "$project"
+if [ "$audit_build" = false ]; then
+    # The host launcher always passes --build, which would rebuild the dev
+    # overlay's images from the checkout. Keep the overlay's image names and
+    # drop its builds.
+    docker compose --env-file .sandbox/env --profile '*' config --format json |
+        jq '{services: (.services | map_values({image, pull_policy: "never"}))}' > "$audit_dir/images.yaml"
+    COMPOSE_FILE="$root_dir/compose.session.yaml,$audit_dir/images.yaml,$audit_dir/volumes.yaml"
+fi
 cat > .sandbox/agent.env <<'EOF'
 SANDBOX_AUDIT_TOKEN=literal-$TOKEN-${UNSET_TOKEN}-#suffix
 HTTPS_PROXY=http://invalid.example
@@ -120,6 +128,12 @@ session() {
     # Reuse the images built below despite the dev overlay's pull_policy: build.
     docker compose --env-file .sandbox/env run --pull never --rm -T \
         -e AUDIT_UID -e AUDIT_PORT -e AUDIT_BUSYBOX -e AUDIT_PROJECT "$1" sh -ceu "$2"
+}
+
+# held MARKER: a session script that runs until the audit creates MARKER in
+# the project, so a check ends its session as soon as it has what it needs.
+held() {
+    printf 'for _ in $(seq 300); do [ ! -e %s ] || exit 0; sleep 1; done; echo "timed out waiting for %s" >&2; exit 1' "$1" "$1"
 }
 
 # Build every image before starting the session group. With --no-build, CI
@@ -236,7 +250,9 @@ done
 unset SANDBOX_REFERENCE
 
 for action in restart stop; do
-    session claude 'exec sleep 60' > "$audit_dir/$action.log" 2>&1 &
+    # The stop check ends its session itself; the restart check releases it.
+    if [ "$action" = restart ]; then script=$(held restart-checked); else script='exec sleep 60'; fi
+    session claude "$script" > "$audit_dir/$action.log" 2>&1 &
     session_pid=$!
     deadline=$(($(date +%s) + 300))
     until docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status 2>/dev/null |
@@ -253,7 +269,7 @@ for action in restart stop; do
         sleep 10
         if kill -0 "$session_pid" 2>/dev/null &&
             docker compose --env-file .sandbox/env exec -T lifecycle sandbox-lifecycle status | grep -Fxq 'agents=claude' &&
-            wait "$session_pid"; then
+            touch restart-checked && wait "$session_pid"; then
             pass 'broker restart keeps sessions'
         else
             fail "broker restart interrupted the session or it did not rejoin: $(cat "$audit_dir/$action.log")"
@@ -409,14 +425,7 @@ if [ "$(docker compose --env-file .sandbox/env ps -q lifecycle)" != "$broker_id"
     fail 'the original broker did not stay in starting past its first startup window'
     exit 1
 fi
-session claude '
-    for _ in $(seq 300); do
-        [ -e startup-window-admitted ] && exit 0
-        sleep 1
-    done
-    echo "timed out waiting for startup-window-admitted" >&2
-    exit 1
-' > "$log" 2>&1 &
+session claude "$(held startup-window-admitted)" > "$log" 2>&1 &
 launcher=$!
 wait_for_agent true
 touch startup-window-admitted
@@ -430,7 +439,7 @@ stop_audit_group
 pass 'a helper join extends the startup window'
 
 log=$audit_dir/recreation.log
-session claude 'exec sleep 60' > "$log" 2>&1 &
+session claude "$(held recreation-checked)" > "$log" 2>&1 &
 launcher=$!
 wait_for_agent true
 broker_id=$(docker compose --env-file .sandbox/env ps -q lifecycle)
@@ -457,6 +466,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     fi
     sleep 1
 done
+touch recreation-checked
 if [ "$(date +%s)" -ge "$deadline" ] || ! wait "$launcher"; then
     fail "broker recreation interrupted the session or its services: $status; $(cat "$log")"
     exit 1
