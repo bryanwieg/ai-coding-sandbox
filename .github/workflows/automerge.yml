@@ -16,11 +16,16 @@ name: Auto-merge
 # one covers the cancelled ones. The merge step runs ci-plan merge-sweep.
 # This workflow checks out main only; pull request commits are fetched as git
 # objects, never checked out or run.
+#
+# The label trigger is pull_request, since GitHub blocks pull_request_target
+# on public repositories by default. Its token is read-only on a fork's pull
+# request, so a label merges only pull requests from this repository's
+# branches.
 on:
   workflow_run:
     workflows: ["Sandbox image"]
     types: [completed]
-  pull_request_target:
+  pull_request:
     types: [labeled]
 
 permissions:
@@ -33,7 +38,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_run' &&
         github.event.workflow_run.conclusion == 'success') ||
-      (github.event_name == 'pull_request_target' &&
+      (github.event_name == 'pull_request' &&
         (github.event.label.name == 'automerge' || github.event.label.name == 'automerge-squash'))
     runs-on: ubuntu-24.04
     concurrency:
