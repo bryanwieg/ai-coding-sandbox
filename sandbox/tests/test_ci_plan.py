@@ -26,7 +26,7 @@ def plan(*args, stdin=None, cwd=None):
         ("sandbox/Dockerfile", "static=true host=true lifecycle=false image=true audit=true"),
         ("sandbox/lifecycle/run.sh", "static=true host=true lifecycle=true image=true audit=true"),
         ("sandbox/tests/test_go.py", "static=true host=true lifecycle=false image=true audit=false"),
-        ("sandbox/shell/sandbox.sh", "static=true host=true lifecycle=false image=false audit=true"),
+        ("sandbox/shell/sandbox.sh", "static=true host=true lifecycle=false image=true audit=false"),
         ("sandbox/compose.session.yaml", "static=true host=true lifecycle=false image=true audit=true"),
         ("docs/notes.md", "static=false host=false lifecycle=false image=false audit=false"),
         (".github/workflows/release.yml", ALL),
