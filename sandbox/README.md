@@ -234,7 +234,7 @@ It creates:
 | File | Contents |
 | --- | --- |
 | `.sandbox/env` | Compose settings (mode `0600`) |
-| `.sandbox/agent.env` | Environment variables and secrets for both agents, including `GITHUB_PERSONAL_ACCESS_TOKEN` and the session cleanup settings under [Session exit](#session-exit) (mode `0600`) |
+| `.sandbox/agent.env` | Environment variables and secrets for both agents, including the session cleanup settings under [Session exit](#session-exit) (mode `0600`) |
 | `.sandbox/.gitignore` | Keeps `env` and `agent.env` out of Git |
 | `.sandbox/egress-policy.yaml` | Destinations this project adds to the base policy |
 | `.sandbox/ssh/config`, `.sandbox/ssh/known_hosts` | SSH client settings and host keys |
@@ -821,11 +821,7 @@ Claude, in Codex sessions, likewise; until then the other agent's setup
 stays quiet. Both
 manifests can name GitHub-hosted marketplaces (`marketplace owner/repo`),
 cloned through the GitHub entries. Plugins that need the npm registry cannot
-install. Claude's GitHub plugin requires `GITHUB_PERSONAL_ACCESS_TOKEN` in
-`.sandbox/agent.env` and connects to `api.githubcopilot.com`, which the base
-policy allows over HTTPS. Each Claude start checks the token with one request
-to `api.github.com` (`sandbox-check-github`) and highlights a missing or
-rejected token, or one it could not check, without stopping the launch.
+install.
 Claude's `gopls-lsp` and `pyright-lsp` plugins give it LSP code intelligence
 for Go and Python through the image's gopls and Pyright language servers.
 Both agents include the user's own plugins from
