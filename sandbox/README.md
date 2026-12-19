@@ -465,9 +465,9 @@ Agents have only an internal network. All traffic goes through
   (`pypi.org` and `files.pythonhosted.org`), and
   Ubuntu's `archive.ubuntu.com`, `security.ubuntu.com` and
   `keyserver.ubuntu.com`.
-  Anthropic, Claude and GitHub Copilot entries allow the apex domains and
+  Anthropic and Claude entries allow the apex domains and
   their subdomains (`anthropic.com`, `claude.ai`, `claude.com`,
-  `claudeusercontent.com`, `githubcopilot.com`);
+  `claudeusercontent.com`);
 - SSH (`CONNECT` to port 22) to `gitlab.com`, from the base list's `ssh`
   section; its host key still belongs in `.sandbox/ssh/known_hosts`;
 - plus the project's additions in `.sandbox/egress-policy.yaml`:
