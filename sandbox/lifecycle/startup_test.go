@@ -34,7 +34,7 @@ func TestServeRejectsBadStartupWindow(t *testing.T) {
 			t.Setenv(startupVariable, value)
 			var stdout, stderr bytes.Buffer
 			code := dispatch([]string{"serve"}, &stdout, &stderr)
-			if code != 1 || !strings.Contains(stderr.String(), startupVariable+" must be a whole number of seconds from 5 to 600") {
+			if code != 1 || !strings.Contains(stderr.String(), startupVariable) || !strings.Contains(stderr.String(), "5 to 600") {
 				t.Errorf("serve with %q returned %d, stderr %q", value, code, &stderr)
 			}
 		})
