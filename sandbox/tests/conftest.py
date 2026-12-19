@@ -211,7 +211,7 @@ def exec_tmp():
 
 
 @pytest.fixture
-def session_group(exec_tmp, run_id, docker_name):
+def session_group(exec_tmp, run_id, request):
     """Makes the test's session group (see session_group.py), given a broker
     startup window or none; the group is removed after the test."""
     # session_group imports this module's helpers, so it loads on first use.
@@ -220,7 +220,7 @@ def session_group(exec_tmp, run_id, docker_name):
     groups = []
 
     def make(startup_seconds=None):
-        name = f"{run_id}-{docker_name}"
+        name = f"{run_id}-{docker_name(request)}"
         groups.append(SessionGroup(name, exec_tmp, startup_seconds))
         return groups[-1]
 
