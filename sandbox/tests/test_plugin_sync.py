@@ -2,8 +2,7 @@
 agent CLI: removals run without failing the sync when the plugin is absent,
 marketplaces are added and plugins installed in manifest order, the checksum
 is recorded only after every entry succeeds, an unchanged manifest updates
-Claude's plugins and does no Codex work, and each agent waits until it is
-signed in."""
+each agent's plugins, and each agent waits until it is signed in."""
 
 import os
 import shutil
@@ -124,11 +123,22 @@ def test_claude_updates_unchanged_manifest_and_survives_failed_update(sync, tmp_
     ]
 
 
-def test_codex_skips_unchanged_manifest(sync, tmp_path):
+def test_codex_updates_unchanged_manifest_and_survives_failed_update(
+    sync, exec_tmp, tmp_path
+):
+    """Remote plugins are left to Codex, as on a manifest change."""
+    (exec_tmp / "plugins.txt").write_text(MANIFEST + "remote@openai-curated-remote\n")
     state = signed_in(tmp_path / "codex", "codex")
+    cache = state / "plugins" / "cache" / "openai-curated-remote" / "remote" / "1.0.0"
+    cache.mkdir(parents=True)
     sync("codex", state)
-    _, calls = sync("codex", state)
-    assert calls == []
+    result, calls = sync("codex", state, FAIL_TWO="1")
+    assert result.returncode == 0
+    assert calls == [
+        "plugin marketplace upgrade",
+        "plugin add one@market",
+        "plugin add two@market",
+    ]
 
 
 def test_codex_skips_installed_remote_plugins(sync, exec_tmp, tmp_path):
