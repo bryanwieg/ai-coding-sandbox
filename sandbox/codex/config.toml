@@ -9,3 +9,11 @@
 # same access as the session agent, which its launcher already starts with
 # --sandbox danger-full-access.
 sandbox_mode = "danger-full-access"
+
+# The launcher starts session agents with -a never; plain `codex exec` has no
+# one to ask, and rejects each approval request it would otherwise make.
+approval_policy = "never"
+
+# The image is immutable: a newer Codex arrives through a rebuilt image, so
+# Codex neither checks for one at start nor suggests installing it.
+check_for_update_on_startup = false

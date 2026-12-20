@@ -442,8 +442,13 @@ of failing to start its own sandbox. It also sets
 tests without approval prompts it cannot answer; the container is the
 boundary for it too. Codex's system configuration,
 `/etc/codex/config.toml` from `codex/config.toml`, makes `danger-full-access`
-the default for plain `codex exec` as well; the user's
-`~/.codex/config.toml`, `-c` and `--sandbox` still override it.
+the default for plain `codex exec` as well, and sets `approval_policy` to
+`never` for it, as the launcher's `-a never` does for sessions: a `codex exec`
+has no one to ask and would reject each approval request. It also turns off
+Codex's update check at start (`check_for_update_on_startup`), the
+counterpart of Claude's `DISABLE_AUTOUPDATER`, since a newer Codex arrives
+only through a rebuilt image. The user's `~/.codex/config.toml`, `-c` and
+flags still override each of these.
 `AI_CODEX=off` in `.sandbox/agent.env` turns Codex off: Claude sessions skip
 its setup, and phased-delivery builds nothing with it.
 
