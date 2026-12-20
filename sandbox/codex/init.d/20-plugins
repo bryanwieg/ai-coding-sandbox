@@ -6,7 +6,8 @@
 # uninstall what an earlier manifest installed.
 # Adding a plugin from OpenAI's remote marketplace makes Codex download that
 # marketplace's whole catalog, which takes minutes, so one that is already
-# installed is skipped: Codex updates those itself, in the background.
+# installed is skipped, also by the update on later launches: Codex updates
+# those itself, in the background.
 set -eu
 
 plugin_manifest=/usr/local/share/codex/plugins.txt
@@ -20,14 +21,22 @@ fi
 manifest_hash=$(sha256sum "$plugin_manifest" | cut -d ' ' -f 1)
 installed_hash=$(sed -n '1p' "$installed_hash_file" 2>/dev/null || true)
 
-if [ "$manifest_hash" = "$installed_hash" ]; then
+if [ ! -f "$state_dir/auth.json" ]; then
+    if [ "$manifest_hash" != "$installed_hash" ] && [ "${SANDBOX_AGENT:-codex}" = codex ]; then
+        echo 'Codex plugins will be installed after login on the next launch.' >&2
+    fi
     exit 0
 fi
 
-if [ ! -f "$state_dir/auth.json" ]; then
-    if [ "${SANDBOX_AGENT:-codex}" = codex ]; then
-        echo 'Codex plugins will be installed after login on the next launch.' >&2
-    fi
+# An unchanged manifest refreshes its Git marketplaces and adds their plugins
+# again, which installs a newer version; a failed update keeps the installed
+# version and does not stop the launch.
+if [ "$manifest_hash" = "$installed_hash" ]; then
+    echo 'Updating Codex plugins...' >&2
+    codex plugin marketplace upgrade >/dev/null || echo 'Unable to update Codex marketplaces.' >&2
+    grep -Ev '^(#|marketplace |remove |$)|@openai-curated-remote$' "$plugin_manifest" | while IFS= read -r entry; do
+        codex plugin add "$entry" >/dev/null || echo "Unable to update Codex plugin: $entry" >&2
+    done
     exit 0
 fi
 

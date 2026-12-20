@@ -260,13 +260,14 @@ def codex_sandbox(image, folder, user_config, *options):
     """The sandbox codex exec reports, with or without a user config that
     sets read-only; codex exec reports it before calling the model, offline,
     then retries the model until it is killed, so the script stops it as soon
-    as the line is there."""
+    as the line is there. Signed out, Codex exits before the report, so a
+    placeholder API key stands in for a sign-in; it never reaches a server."""
     seed = folder / "codex-user"
     seed.mkdir(exist_ok=True)
     (seed / "config.toml").write_text('sandbox_mode = "read-only"\n')
     script = """mkdir -p /tmp/codex
     [ "$USER_CONFIG" = no ] || cp /seed/config.toml /tmp/codex/
-    CODEX_HOME=/tmp/codex codex exec --skip-git-repo-check "$@" hello </dev/null >/tmp/codex.out 2>&1 &
+    CODEX_HOME=/tmp/codex CODEX_API_KEY=placeholder codex exec --skip-git-repo-check "$@" hello </dev/null >/tmp/codex.out 2>&1 &
     for _ in $(seq 300); do
         if grep -q "^sandbox: " /tmp/codex.out || ! kill -0 $! 2>/dev/null; then break; fi
         sleep 0.1
