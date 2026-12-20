@@ -256,12 +256,14 @@ def test_codex_sends_the_rules_and_runs_untrusted_hooks(agent_image, exec_tmp):
     assert any(rules in text for text in developer), "the rules are not developer input"
 
 
-def codex_sandbox(image, folder, user_config, *options):
-    """The sandbox codex exec reports, with or without a user config that
-    sets read-only; codex exec reports it before calling the model, offline,
-    then retries the model until it is killed, so the script stops it as soon
-    as the line is there. Signed out, Codex exits before the report, so a
-    placeholder API key stands in for a sign-in; it never reaches a server."""
+def codex_reports(image, folder, user_config, *options, line="sandbox"):
+    """The value codex exec reports on LINE of its header (its sandbox, or
+    its approval policy), with or without a user config that sets read-only;
+    codex exec prints the header before calling the model, offline, then
+    retries the model until it is killed, so the script stops it as soon as
+    the header's sandbox line is there. Signed out, Codex exits before the
+    report, so a placeholder API key stands in for a sign-in; it never
+    reaches a server."""
     seed = folder / "codex-user"
     seed.mkdir(exist_ok=True)
     (seed / "config.toml").write_text('sandbox_mode = "read-only"\n')
@@ -273,13 +275,14 @@ def codex_sandbox(image, folder, user_config, *options):
         sleep 0.1
     done
     kill $! 2>/dev/null || :
-    sed -n "s/^sandbox: \\([a-z-]*\\).*/\\1/p" /tmp/codex.out | head -n 1"""
+    sed -n "s/^$LINE: \\([a-z-]*\\).*/\\1/p" /tmp/codex.out | head -n 1"""
     return docker(
         "run --rm --network none --read-only --tmpfs /tmp:mode=1777 --user {user} -w /tmp -v {seed}:/seed:ro"
-        " -e USER_CONFIG={user_config} --entrypoint sh {image} -c {script} sh {options}",
+        " -e USER_CONFIG={user_config} -e LINE={line} --entrypoint sh {image} -c {script} sh {options}",
         user=USER,
         seed=seed,
         user_config=user_config,
+        line=line,
         image=image,
         script=script,
         options=list(options),
@@ -291,12 +294,18 @@ def test_codex_defaults_to_danger_full_access(agent_image, exec_tmp):
     # makes danger-full-access the default for every Codex run, through the
     # builder variable and the system config. The system config is an
     # undocumented layer: this fails if a Codex update stops reading it.
-    assert codex_sandbox(agent_image, exec_tmp, "no") == "danger-full-access"
+    assert codex_reports(agent_image, exec_tmp, "no") == "danger-full-access"
+
+
+def test_plain_codex_exec_never_asks_for_approval(agent_image, exec_tmp):
+    # The launcher passes -a never; a codex exec that another agent runs gets
+    # the same from the system config, since it has no one to ask.
+    assert codex_reports(agent_image, exec_tmp, "no", line="approval") == "never"
 
 
 def test_the_user_config_and_flag_still_override_the_default(agent_image, exec_tmp):
-    assert codex_sandbox(agent_image, exec_tmp, "yes") == "read-only"
+    assert codex_reports(agent_image, exec_tmp, "yes") == "read-only"
     assert (
-        codex_sandbox(agent_image, exec_tmp, "no", "--sandbox", "workspace-write")
+        codex_reports(agent_image, exec_tmp, "no", "--sandbox", "workspace-write")
         == "workspace-write"
     )
