@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node-runtime
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node-runtime
 
 # Microsoft now ships PowerShell in its SDK image. Dependabot tracks this
 # source; only PowerShell and its .NET runtime reach the agent images.
@@ -6,7 +6,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:cfc63bfc6fbaab90db
 
 # Dependabot tracks this source by its full version tag and digest; only the
 # Go distribution under /usr/local/go reaches the agent images.
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-upstream
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go-upstream
 
 FROM go-upstream AS lifecycle-build
 COPY lifecycle/ /src/
@@ -15,7 +15,7 @@ RUN cd /src \
     && install -d -m 0755 /out/run/sandbox-lifecycle/agents \
         /out/run/sandbox-lifecycle/services /out/run/sandbox-lifecycle/daemon
 
-FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS python-runtime
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS python-runtime
 
 # Keep independently updated dependencies out of each other's build cache.
 COPY requirements.txt /opt/python-tools/requirements.txt
