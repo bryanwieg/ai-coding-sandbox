@@ -4,5 +4,5 @@ pytest-timeout==2.4.0
 pytest-xdist==3.9.0
 python-on-whales==0.81.0
 PyYAML==6.0.5
-ruff==0.17.7
+ruff==0.17.8
 scapy==2.8.0
