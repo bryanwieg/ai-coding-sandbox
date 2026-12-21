@@ -3,7 +3,7 @@ name: Sandbox image
 # Branch pushes run the test groups whose paths changed since the branch left
 # main; main itself only releases (release.yml). The images job builds every
 # released target once per image input hash into GHCR candidates, and every
-# image test and the audit run on those digests. claude-stable.yml dispatches
+# image test and the audit run on those digests. distro-refresh.yml dispatches
 # it for its own branches, which start no push run; a dispatched run selects
 # every group.
 on:

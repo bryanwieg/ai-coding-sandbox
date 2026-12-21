@@ -29,7 +29,7 @@ on:
       - "!sandbox/README.md"
       - "!sandbox/compose.dev.yaml"
       - ".github/workflows/release.yml"
-  # Also dispatched by automerge.yml, claude-stable.yml, distro-refresh.yml and
+  # Also dispatched by automerge.yml, distro-refresh.yml and
   # dependabot-automerge.yml, whose merges do not trigger push workflows.
   workflow_dispatch:
 

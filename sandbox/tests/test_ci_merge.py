@@ -140,34 +140,34 @@ def test_merge_sweep_merges_ready_passed_pulls_and_asks_dependabot_to_rebase(for
 
 @pytest.mark.timeout(120)
 def test_bot_branches_rebases_refused_branch_and_dispatches_its_check(forge):
-    old = forge.pull(10, {"sandbox/Dockerfile": "FROM b\n"}, branch="claude-stable/a")
-    forge.pull(11, {"docs/11": "x"}, branch="distro-refresh/b")
-    forge.pull(12, {"docs/12": "x"}, branch="claude-stable/c", isCrossRepository=True)
+    old = forge.pull(10, {"sandbox/Dockerfile": "FROM b\n"}, branch="distro-refresh/a")
+    forge.pull(11, {"docs/11": "x"}, branch="other/b")
+    forge.pull(12, {"docs/12": "x"}, branch="distro-refresh/c", isCrossRepository=True)
     main = commit_files(forge.repo, {"sandbox/docker-bake.json": '{"a": 1}\n'})
     for number in (11, 12):
         git(forge.repo, "update-ref", "-d", f"refs/pull/{number}/head")
-    result = forge.plan("bot-branches", "claude-stable/")
+    result = forge.plan("bot-branches", "distro-refresh/")
     assert result.returncode == 0, result.stderr
-    new = git(forge.repo, "rev-parse", "refs/heads/claude-stable/a")
+    new = git(forge.repo, "rev-parse", "refs/heads/distro-refresh/a")
     assert git(forge.repo, "rev-parse", f"{new}^") == main
     assert new != old
     assert forge.calls(("workflow", "run"), ("run", "watch")) == [
-        ["workflow", "run", "sandbox-image.yml", "--ref", "claude-stable/a"],
+        ["workflow", "run", "sandbox-image.yml", "--ref", "distro-refresh/a"],
         ["run", "watch", "7", "--exit-status", "--interval", "60"],
     ]
 
 
 def test_bot_branches_opens_the_pull_request_its_workflow_pushed_without_one(forge):
-    forge.pull(20, {"docs/20": "x"}, branch="claude-stable/a", conclusion="success")
-    git(forge.repo, "switch", "-q", "-c", "claude-stable/b", forge.base)
-    commit_files(forge.repo, {"sandbox/claude/package.json": "{}\n"})
-    git(forge.repo, "commit", "-q", "--amend", "-m", "Pin Claude Code b, npm's stable release")
-    git(forge.repo, "switch", "-q", "-c", "distro-refresh/c", forge.base)
+    forge.pull(20, {"docs/20": "x"}, branch="distro-refresh/a", conclusion="success")
+    git(forge.repo, "switch", "-q", "-c", "distro-refresh/b", forge.base)
+    commit_files(forge.repo, {"sandbox/distro-refresh": "b\n"})
+    git(forge.repo, "commit", "-q", "--amend", "-m", "Refresh distro packages b")
+    git(forge.repo, "switch", "-q", "-c", "other/c", forge.base)
     git(forge.repo, "switch", "-q", "main")
-    result = forge.plan("bot-branches", "claude-stable/")
+    result = forge.plan("bot-branches", "distro-refresh/")
     assert result.returncode == 0, result.stderr
     [create] = forge.calls(("pr", "create"))
     assert create[:-1] == [
-        "pr", "create", "--base", "main", "--head", "claude-stable/b", "--label", "automerge-squash",
-        "--title", "Pin Claude Code b, npm's stable release", "--body",
+        "pr", "create", "--base", "main", "--head", "distro-refresh/b", "--label", "automerge-squash",
+        "--title", "Refresh distro packages b", "--body",
     ]

@@ -1067,8 +1067,10 @@ GitHub refuses attestations for private repositories owned by a user account,
 so the release skips them while this one is private and the pinned digests
 are the only check.
 
-Dependabot checks daily for Codex and the Docker images (including the SDK
-supplying PowerShell and the `golang` image supplying Go). These skip
+Dependabot checks daily for Claude Code, Codex and the Docker images
+(including the SDK supplying PowerShell and the `golang` image supplying Go).
+Claude Code follows npm's newest release, not its `stable` tag, because a new
+model can need the newest release. These skip
 Dependabot's default 3-day cooldown, except Alpine. Its weekly
 maintenance group covers Compose images, GitHub Actions
 and Python tools (`requirements.in`, with every dependency locked by hash in
@@ -1084,16 +1086,14 @@ today's date to the stamp every Monday at 04:00 UTC on a
 The pull request's branch run rebuilds the apt and apk layers and takes the
 other stages from the registry cache.
 
-Claude Code follows npm's `stable` tag instead of its newest release:
-`claude-stable.yml` checks the tag daily and, when it moved, opens a pull
-request pinning it. Pushes made with the workflow's token start no workflow,
-so it dispatches the Sandbox image workflow on that branch (as `Distro refresh`
-does on its own) and merges the pull request once that passes. A pull request
-whose checks failed stays open for a person. Both workflows open their pull
-requests with the workflow's token, so the repository must allow GitHub
-Actions to create pull requests (Settings → Actions → General). When opening
-one fails after the push, the next run's `bin/ci-plan bot-branches` opens it
-from the branch, titled with its commit's subject.
+Pushes made with the workflow's token start no workflow, so `Distro refresh`
+dispatches the Sandbox image workflow on its branch and merges the pull
+request once that passes. A pull request whose checks failed stays open for a
+person. It opens its pull request with the workflow's token, so the
+repository must allow GitHub Actions to create pull requests (Settings →
+Actions → General). When opening one fails after the push, the next run's
+`bin/ci-plan bot-branches` opens it from the branch, titled with its commit's
+subject.
 
 Dependabot's pull requests merge themselves once the latest Sandbox image run
 on their head commit passed (`dependabot-automerge.yml`). Any other pull
@@ -1107,17 +1107,17 @@ their own event; the push run of the branch is what counts, whichever event
 started it. A pull request that changes nothing any test group covers runs
 only the plan job, which passes, so it merges too.
 
-Every workflow that merges (`automerge.yml`, `dependabot-automerge.yml`,
-`claude-stable.yml` and `distro-refresh.yml`) merges only in a job of the one
+Every workflow that merges (`automerge.yml`, `dependabot-automerge.yml` and
+`distro-refresh.yml`) merges only in a job of the one
 concurrency group `merge`, so merges run one at a time. That job checks out
 `main` only, fetches the pull request's commits as git objects without running
 them, and runs `bin/ci-plan merge-sweep`, which runs
 `bin/ci-plan needs-rebase` immediately before each merge. A
 pull request that changes image inputs while `main`'s image inputs moved since
 their merge base is refused, because no branch run built the resulting hash.
-Its owner rebases it: Dependabot's gets the comment `@dependabot rebase`, the
-two bot workflows run `bin/ci-plan bot-branches` with their branch prefix,
-which rebases their own branches that need it and dispatches and waits for a
+Its owner rebases it: Dependabot's gets the comment `@dependabot rebase`,
+`Distro refresh` runs `bin/ci-plan bot-branches` with its branch prefix,
+which rebases its own branches that need it and dispatches and waits for a
 new check, and a person rebases by hand. Pull requests that change no image
 input need not be up to date. After a merge `merge-sweep` dispatches
 `release.yml`, because merges made with the workflow's token start no push

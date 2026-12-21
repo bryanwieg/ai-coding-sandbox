@@ -11,7 +11,18 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: weekly-maintenance
 
-  # Claude Code follows npm's stable tag through claude-stable.yml instead.
+  # New models can need the newest Claude Code, so it pins npm's latest
+  # release, not its stable tag.
+  - package-ecosystem: npm
+    directory: /sandbox/claude
+    schedule:
+      interval: daily
+      time: "09:00"
+      timezone: America/Los_Angeles
+    cooldown:
+      exclude:
+        - "@anthropic-ai/claude-code"
+
   - package-ecosystem: npm
     directory: /sandbox/codex
     schedule:
