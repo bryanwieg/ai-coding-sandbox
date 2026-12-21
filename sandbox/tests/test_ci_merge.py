@@ -21,7 +21,11 @@ GH_STUB = textwrap.dedent("""\
         log.write(json.dumps(args) + "\\n")
     state = json.loads((here / "state.json").read_text())
     if args[:2] == ["pr", "list"]:
-        print(json.dumps(state["pulls"]))
+        pulls = state["pulls"]
+        if "--head" in args:
+            head = args[args.index("--head") + 1]
+            pulls = [pull for pull in pulls if pull["headRefName"] == head]
+        print(json.dumps(pulls))
     elif args[0] == "api":
         sha = args[1].rsplit("head_sha=", 1)[1]
         print(json.dumps({"workflow_runs": state["runs"].get(sha, [])}))
@@ -150,4 +154,20 @@ def test_bot_branches_rebases_refused_branch_and_dispatches_its_check(forge):
     assert forge.calls(("workflow", "run"), ("run", "watch")) == [
         ["workflow", "run", "sandbox-image.yml", "--ref", "claude-stable/a"],
         ["run", "watch", "7", "--exit-status", "--interval", "60"],
+    ]
+
+
+def test_bot_branches_opens_the_pull_request_its_workflow_pushed_without_one(forge):
+    forge.pull(20, {"docs/20": "x"}, branch="claude-stable/a", conclusion="success")
+    git(forge.repo, "switch", "-q", "-c", "claude-stable/b", forge.base)
+    commit_files(forge.repo, {"sandbox/claude/package.json": "{}\n"})
+    git(forge.repo, "commit", "-q", "--amend", "-m", "Pin Claude Code b, npm's stable release")
+    git(forge.repo, "switch", "-q", "-c", "distro-refresh/c", forge.base)
+    git(forge.repo, "switch", "-q", "main")
+    result = forge.plan("bot-branches", "claude-stable/")
+    assert result.returncode == 0, result.stderr
+    [create] = forge.calls(("pr", "create"))
+    assert create[:-1] == [
+        "pr", "create", "--base", "main", "--head", "claude-stable/b", "--label", "automerge-squash",
+        "--title", "Pin Claude Code b, npm's stable release", "--body",
     ]

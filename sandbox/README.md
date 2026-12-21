@@ -1089,7 +1089,11 @@ Claude Code follows npm's `stable` tag instead of its newest release:
 request pinning it. Pushes made with the workflow's token start no workflow,
 so it dispatches the Sandbox image workflow on that branch (as `Distro refresh`
 does on its own) and merges the pull request once that passes. A pull request
-whose checks failed stays open for a person.
+whose checks failed stays open for a person. Both workflows open their pull
+requests with the workflow's token, so the repository must allow GitHub
+Actions to create pull requests (Settings → Actions → General). When opening
+one fails after the push, the next run's `bin/ci-plan bot-branches` opens it
+from the branch, titled with its commit's subject.
 
 Dependabot's pull requests merge themselves once the latest Sandbox image run
 on their head commit passed (`dependabot-automerge.yml`). Any other pull
@@ -1238,7 +1242,7 @@ sandbox/bin/ci-plan candidates IMAGE HASH           # NAME=sha256:... per candid
 sandbox/bin/ci-plan needs-rebase BRANCH [origin/main]  # exits 0, or 3 with "rebase needed" if both changed image inputs, 1 on an error
 sandbox/bin/ci-plan stale-versions IMAGE [--days N] [--keep HASH] < versions.json  # ids the cleanup deletes, needs a registry login
 sandbox/bin/ci-plan merge-sweep                     # merges the open pull requests that passed
-sandbox/bin/ci-plan bot-branches PREFIX             # rebases and checks the open PRs of PREFIX branches
+sandbox/bin/ci-plan bot-branches PREFIX             # opens missing PRs of PREFIX branches, rebases and checks the open ones
 ```
 
 `merge-sweep` and `bot-branches` act on the open pull requests through `gh` and
