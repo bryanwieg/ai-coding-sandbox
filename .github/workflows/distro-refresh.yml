@@ -7,7 +7,9 @@ name: Distro refresh
 # the stamp on distro-refresh/<date> and opens a pull request, labeled
 # automerge-squash. Pushes made with GITHUB_TOKEN start no workflows, so the
 # refresh job then takes up every open refresh pull request, this run's and
-# ones earlier runs left open: one that changes image inputs while main's
+# ones earlier runs left open, after opening the pull request of a refresh
+# branch that has none (a run whose gh pr create failed after its push
+# leaves one): one that changes image inputs while main's
 # image inputs moved (ci-plan needs-rebase) is rebased on main and pushed,
 # and one whose head has no passed Sandbox image run gets one dispatched and
 # waited for. A pull request whose rebase conflicts or whose checks fail

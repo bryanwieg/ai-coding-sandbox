@@ -27,9 +27,10 @@ that pytest can check instead of inline in workflow steps.
   ci-plan merge-sweep                         Merges the open pull requests
                                               that passed, as the merge jobs
                                               of the workflows do.
-  ci-plan bot-branches PREFIX                 Rebases and checks the open
-                                              pull requests of the branches
-                                              starting with PREFIX.
+  ci-plan bot-branches PREFIX                 Opens the pull request of each
+                                              branch starting with PREFIX
+                                              that has none, then rebases
+                                              and checks the open ones.
 
 Usage errors exit 2, as in release-tags.
 """

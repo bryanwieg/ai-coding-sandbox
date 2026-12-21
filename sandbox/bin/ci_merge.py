@@ -22,6 +22,8 @@ MERGE_FIELDS = "number,isDraft,headRefOid,headRefName,author,labels"
 MERGE_ATTEMPTS = 5
 MERGED, SKIPPED, FAILED = "merged", "skipped", "failed"
 BOT_FIELDS = "number,headRefName,headRefOid,isCrossRepository"
+# The label the bot workflows open their pull requests with.
+BOT_LABEL = "automerge-squash"
 DISPATCH_POLLS = 30
 POLL_SECONDS = 10
 
@@ -280,11 +282,55 @@ def upkeep_pull(pull):
     return False
 
 
+def bot_heads(prefix):
+    """Returns origin's branches starting with prefix, or None on failure."""
+    pattern = f"refs/heads/{prefix}"
+    result = run(("git", "ls-remote", "--heads", "origin", f"{pattern}*"), stdout=subprocess.PIPE)
+    if result.returncode != 0:
+        return None
+    refs = (line.partition("\t")[2] for line in result.stdout.splitlines())
+    return [ref.removeprefix("refs/heads/") for ref in refs if ref.startswith(pattern)]
+
+
+def open_missing_pull(branch):
+    """Opens the pull request of a branch its workflow pushed without one, as
+    when gh pr create failed after the push, titled with its head commit's
+    subject; returns whether the branch has a pull request. A branch whose
+    pull request was closed keeps it: reopening it is a person's choice."""
+    pulls = json_list(("gh", "pr", "list", "--state", "all", "--head", branch, "--json", "number"))
+    if pulls is None:
+        report(f"{branch}: cannot list its pull requests")
+        return False
+    if pulls:
+        return True
+    if run(("git", "fetch", "-q", "--no-tags", "origin", f"refs/heads/{branch}")).returncode != 0:
+        report(f"{branch}: cannot fetch it")
+        return False
+    subject = run(("git", "log", "-1", "--format=%s", "FETCH_HEAD"), stdout=subprocess.PIPE)
+    if subject.returncode != 0:
+        report(f"{branch}: cannot read its head commit")
+        return False
+    body = (f"Opened by `ci-plan bot-branches`: the workflow that pushed `{branch}` "
+            "did not open its pull request.")
+    create = ("gh", "pr", "create", "--base", "main", "--head", branch, "--label", BOT_LABEL,
+              "--title", subject.stdout.strip(), "--body", body)
+    if run(create).returncode != 0:
+        report(f"{branch}: cannot open its pull request")
+        return False
+    say(f"{branch}: opened its missing pull request")
+    return True
+
+
 def bot_branches(args):
+    heads = bot_heads(args.prefix)
+    if heads is None:
+        report(f"ci-plan: cannot list the branches starting with {args.prefix}")
+        return 1
+    opened = all([open_missing_pull(branch) for branch in heads])
     pulls = open_pulls(BOT_FIELDS)
     if pulls is None:
         report("ci-plan: cannot list the open pull requests")
         return 1
     ours = [pull for pull in pulls if not pull.get("isCrossRepository")
             and (pull.get("headRefName") or "").startswith(args.prefix)]
-    return int(not all([upkeep_pull(pull) for pull in ours]))
+    return int(not (all([upkeep_pull(pull) for pull in ours]) and opened))
