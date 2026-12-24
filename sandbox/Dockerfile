@@ -2,7 +2,7 @@ FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed
 
 # Microsoft now ships PowerShell in its SDK image. Dependabot tracks this
 # source; only PowerShell and its .NET runtime reach the agent images.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17 AS powershell-upstream
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble-amd64@sha256:18f02aea0d72255a99c7477c33cd4455edc1aa2bc610ac60278fe56d0880d9ca AS powershell-upstream
 
 # Dependabot tracks this source by its full version tag and digest; only the
 # Go distribution under /usr/local/go reaches the agent images.
