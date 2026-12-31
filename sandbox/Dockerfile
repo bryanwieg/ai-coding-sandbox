@@ -243,6 +243,8 @@ FROM base AS agent
 
 COPY --from=claude-cli /opt/claude /opt/claude
 COPY --from=codex-cli /opt/codex /opt/codex
+RUN ln -s /opt/claude/node_modules/.bin/claude /usr/local/bin/claude \
+    && ln -s /opt/codex/node_modules/.bin/codex /usr/local/bin/codex
 
 # The image is immutable; updates arrive through a rebuilt image, never in place.
 # Telemetry, error reports, and claude.ai MCP connectors are off so that Claude
@@ -252,8 +254,7 @@ COPY --from=codex-cli /opt/codex /opt/codex
 # profile, so a Codex that another agent runs as a builder (phased-delivery's
 # codex-build.sh) uses the container as its boundary too.
 LABEL sandbox.agents="claude codex"
-ENV PATH="/opt/claude/node_modules/.bin:/opt/codex/node_modules/.bin:${PATH}" \
-    DISABLE_AUTOUPDATER=1 \
+ENV DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     ENABLE_CLAUDEAI_MCP_SERVERS=false \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \

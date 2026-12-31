@@ -14,7 +14,8 @@ A session is a set of Compose services, all from the sandbox's images:
 - **The agent** (`claude` or `codex`): this container. It runs as the user's
   UID and GID, with a read-only root filesystem, no capabilities and
   `no-new-privileges`, on an internal network with no route out. Both CLIs,
-  `claude` and `codex`, are installed and signed in from their own state
+  `claude` and `codex`, are available by name in login and non-login shells
+  and signed in from their own state
   volumes, so either agent can run the other non-interactively (such as
   `codex exec` for a delegated task); `SANDBOX_AGENT` names the one this
   session started. Codex's own sandbox (bubblewrap) cannot start in this
