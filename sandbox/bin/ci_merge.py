@@ -106,10 +106,11 @@ def merge_method(pull):
     return "--merge" if "automerge" in labels else None
 
 
-def rebase_checked(number, head, dependabot):
+def rebase_checked(pull):
     """Runs main's rule on fresh objects; returns None when the merge may go
     ahead, else the pull request's outcome. Refusals other than a rebase are
     errors of the check itself."""
+    number, head = pull["number"], pull["headRefOid"]
     if not fetch(number):
         report(f"PR #{number}: cannot check {head}: fetch failed")
         return FAILED
@@ -120,8 +121,11 @@ def rebase_checked(number, head, dependabot):
         report(f"PR #{number}: cannot check {head}: {output}")
         return FAILED
     say(f"PR #{number}: {output}")
-    if dependabot:
-        run(("gh", "pr", "comment", str(number), "--body", "@dependabot rebase"))
+    if is_dependabot(pull):
+        branch = pull["headRefName"]
+        rebased = rebase_branch(branch, head)
+        if rebased is None or not check_branch(branch, rebased):
+            return FAILED
     return SKIPPED
 
 
@@ -130,7 +134,7 @@ def merge_one(pull, method):
     # "Base branch was modified"; retry only that refusal.
     number, head = pull["number"], pull["headRefOid"]
     for attempt in range(1, MERGE_ATTEMPTS + 1):
-        refused = rebase_checked(number, head, is_dependabot(pull))
+        refused = rebase_checked(pull)
         if refused:
             return refused
         # --match-head-commit refuses the merge if a commit was pushed after
@@ -184,7 +188,10 @@ def merge_sweep(args):
 
 def rebase_tree(tree, branch):
     """Rebases the worktree's head on main; returns the rebased head or None."""
-    if run(("git", "-C", tree, "rebase", "-q", "origin/main")).returncode != 0:
+    command = ("git", "-C", tree, "-c", "user.name=github-actions[bot]",
+               "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+               "rebase", "-q", "origin/main")
+    if run(command).returncode != 0:
         run(("git", "-C", tree, "rebase", "--abort"))
         report(f"{branch}: the rebase on main conflicts; it needs a person")
         return None

@@ -5,16 +5,15 @@ name: Dependabot auto-merge
 # Dependabot's (squashed) or labeled automerge or automerge-squash, merging
 # each whose head commit's latest Sandbox image run passed. A pull request
 # that changes image inputs while main's image inputs moved since its merge
-# base is refused (ci-plan needs-rebase); on a Dependabot one the job comments
-# "@dependabot rebase", and the rebased branch's push run starts this again.
+# base is refused (ci-plan needs-rebase); the job rebases Dependabot branches
+# and dispatches Sandbox image on the new head for the next merge sweep.
 #
 # Every merging workflow merges only in a job of the concurrency group merge,
 # so merges run one at a time. GitHub keeps one pending job per group and
 # cancels the older one whatever its workflow, so each job sweeps every pull
 # request and the last one covers the cancelled ones. The merge step runs
 # ci-plan merge-sweep, as automerge.yml does. This workflow checks out main
-# only; pull request commits are fetched as git objects, never checked out or
-# run.
+# only; Dependabot rebases use temporary worktrees, never running PR code.
 on:
   workflow_run:
     workflows: ["Sandbox image"]

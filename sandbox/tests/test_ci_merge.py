@@ -20,6 +20,11 @@ GH_STUB = textwrap.dedent("""\
     with (here / "calls.jsonl").open("a") as log:
         log.write(json.dumps(args) + "\\n")
     state = json.loads((here / "state.json").read_text())
+    failure = here / "fail-command.json"
+    if failure.exists():
+        prefix = json.loads(failure.read_text())
+        if args[:len(prefix)] == prefix:
+            sys.exit(1)
     if args[:2] == ["pr", "list"]:
         pulls = state["pulls"]
         if "--head" in args:
@@ -106,10 +111,10 @@ class Forge:
 
     def plan(self, *args):
         (self.bin / "state.json").write_text(json.dumps({"pulls": self.pulls, "runs": self.runs}))
-        # The rebase commits; CI runners have no git identity of their own.
-        identity = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
-                    for key, value in (("NAME", "t"), ("EMAIL", "t@t"))}
-        env = {**os.environ, **identity, "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for key in ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            env.pop(key, None)
         return subprocess.run([PLAN, *args], cwd=self.repo, env=env, capture_output=True, text=True, check=False)
 
 
@@ -118,13 +123,16 @@ def forge(exec_tmp):
     return Forge(exec_tmp)
 
 
-def test_merge_sweep_merges_ready_passed_pulls_and_asks_dependabot_to_rebase(forge):
+@pytest.mark.timeout(120)
+def test_merge_sweep_merges_ready_passed_pulls_and_rebases_dependabot(forge):
     squash = forge.pull(1, {"docs/1": "x"}, conclusion="success", labels=["automerge-squash"])
     flaky = forge.pull(2, {"docs/2": "x"}, conclusion="success", labels=["automerge"])
-    forge.pull(3, {"sandbox/Dockerfile": "FROM b\n"}, conclusion="success", author="dependabot[bot]")
+    branch = "dependabot/docker/image"
+    old = forge.pull(3, {"sandbox/Dockerfile": "FROM b\n"}, branch=branch,
+                     conclusion="success", author="dependabot[bot]")
     forge.pull(4, {"docs/4": "x"}, conclusion="failure", labels=["automerge"])
     forge.pull(5, {"docs/5": "x"}, conclusion="success", labels=["automerge"], isDraft=True)
-    commit_files(forge.repo, {"sandbox/docker-bake.json": '{"a": 1}\n'})
+    main = commit_files(forge.repo, {"sandbox/docker-bake.json": '{"a": 1}\n'})
     (forge.bin / "flaky-2").write_text("")
     result = forge.plan("merge-sweep")
     assert result.returncode == 0, result.stderr
@@ -133,9 +141,58 @@ def test_merge_sweep_merges_ready_passed_pulls_and_asks_dependabot_to_rebase(for
         ["pr", "merge", "1", "--squash", *tail, squash],
         ["pr", "merge", "2", "--merge", *tail, flaky],
         ["pr", "merge", "2", "--merge", *tail, flaky],
-        ["pr", "comment", "3", "--body", "@dependabot rebase"],
+        ["workflow", "run", "sandbox-image.yml", "--ref", branch],
         ["workflow", "run", "release.yml", "--ref", "main"],
     ]
+    new = git(forge.repo, "rev-parse", f"refs/heads/{branch}")
+    assert new != old
+    assert git(forge.repo, "rev-parse", f"{new}^") == main
+    assert git(forge.repo, "show", f"{new}:sandbox/Dockerfile") == "FROM b"
+    assert git(forge.repo, "rev-parse", "HEAD") == main
+    assert forge.calls(("run", "watch")) == [
+        ["run", "watch", "7", "--exit-status", "--interval", "60"],
+    ]
+    forge.pulls[2]["headRefOid"] = new
+    git(forge.repo, "update-ref", "refs/pull/3/head", new)
+    forge.runs[new] = [{"created_at": "2026-01-02T00:00:00Z", "conclusion": "success"}]
+    (forge.bin / "calls.jsonl").unlink()
+    result = forge.plan("merge-sweep")
+    assert result.returncode == 0, result.stderr
+    assert ["pr", "merge", "3", "--squash", *tail, new] in forge.calls(("pr", "merge"))
+    assert forge.calls(("pr", "comment")) == []
+
+
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("failure", ["conflict", "dispatch", "checks"])
+def test_merge_sweep_does_not_merge_or_release_when_dependabot_upkeep_fails(forge, failure):
+    branch = "dependabot/docker/image"
+    old = forge.pull(3, {"sandbox/Dockerfile": "FROM b\n"}, branch=branch,
+                     conclusion="success", author="dependabot[bot]")
+    files = {"sandbox/Dockerfile": "FROM c\n"} if failure == "conflict" else {
+        "sandbox/docker-bake.json": '{"a": 1}\n',
+    }
+    main = commit_files(forge.repo, files)
+    if failure != "conflict":
+        command = ["workflow", "run"] if failure == "dispatch" else ["run", "watch"]
+        (forge.bin / "fail-command.json").write_text(json.dumps(command))
+    result = forge.plan("merge-sweep")
+    assert result.returncode == 1, result.stderr
+    assert forge.calls(("pr", "merge"), ("pr", "comment")) == []
+    assert ["workflow", "run", "release.yml", "--ref", "main"] not in forge.calls(("workflow", "run"))
+    assert git(forge.repo, "rev-parse", "HEAD") == main
+    if failure == "conflict":
+        assert git(forge.repo, "rev-parse", f"refs/heads/{branch}") == old
+        assert forge.calls(("workflow", "run")) == []
+
+
+def test_merge_sweep_leaves_human_rebases_to_the_owner(forge):
+    old = forge.pull(1, {"sandbox/Dockerfile": "FROM b\n"}, branch="human",
+                     conclusion="success", labels=["automerge"])
+    commit_files(forge.repo, {"sandbox/docker-bake.json": '{"a": 1}\n'})
+    result = forge.plan("merge-sweep")
+    assert result.returncode == 0, result.stderr
+    assert git(forge.repo, "rev-parse", "refs/heads/human") == old
+    assert forge.calls(("pr", "merge"), ("pr", "comment"), ("workflow", "run")) == []
 
 
 @pytest.mark.timeout(120)

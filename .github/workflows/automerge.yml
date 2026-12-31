@@ -8,14 +8,14 @@ name: Auto-merge
 # The sweep runs when that workflow completes and when a label is added. A
 # pull request that changes image inputs while main's image inputs moved
 # since its merge base is refused (ci-plan needs-rebase): its owner rebases
-# it, Dependabot on the comment left here.
+# it; Dependabot branches are rebased and checked by the sweep.
 #
 # Every merging workflow merges only in a job of the concurrency group merge,
 # so merges run one at a time. GitHub keeps one pending job per group and
 # cancels the older one, so each job sweeps every pull request and the last
 # one covers the cancelled ones. The merge step runs ci-plan merge-sweep.
 # This workflow checks out main only; pull request commits are fetched as git
-# objects, never checked out or run.
+# objects; Dependabot rebases use temporary worktrees, never running PR code.
 #
 # The label trigger is pull_request, since GitHub blocks pull_request_target
 # on public repositories by default. Its token is read-only on a fork's pull
